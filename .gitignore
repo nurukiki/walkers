@@ -14,3 +14,7 @@ npm-debug.log*
 .DS_Store
 *.tsbuildinfo
 coverage/
+
+be/data/
+.venv/
+__pycache__/
