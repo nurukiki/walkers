@@ -133,9 +133,14 @@ async def pair(body: Pair, request: Request):
             SELECT id, token_hash FROM devices WHERE experience_id=%s AND role='side' AND status='connected'
         """, (eid,)).fetchone()
         if current:
-            if not hmac.compare_digest(current["token_hash"], credential_hash(request.session.get("device", ""))):
+            if hmac.compare_digest(current["token_hash"], credential_hash(request.session.get("device", ""))):
+                return {"device_id": current["id"], "experience_id": eid}
+            if "side" in peers.get(eid, {}).values():
                 raise HTTPException(409, "이미 측면 기기가 연결되어 있습니다.")
-            return {"device_id": current["id"], "experience_id": eid}
+            # 이전 서브 기기가 실시간 연결 없이 남아 있으면(새로고침·쿠키 유실) 유효한 코드로 교체한다.
+            db.execute("""
+                UPDATE devices SET status='disconnected', token_hash=NULL, disconnected_at=now() WHERE id=%s
+            """, (current["id"],))
         device_id, device_token = token(18), token(32)
         db.execute("""
             INSERT INTO devices (id, experience_id, role, token_hash) VALUES (%s, %s, 'side', %s)
