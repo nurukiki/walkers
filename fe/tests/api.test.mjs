@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { api, ApiError, pairingCode, socketUrl, waitForAnalysis } from '../static/api.ts';
+import { api, ApiError, clearDeviceToken, pairingCode, socketProtocols, socketUrl, waitForAnalysis } from '../static/api.ts';
 
 test('normalizes an alphanumeric six-digit pairing code', () => {
   assert.equal(pairingCode(' k-7m 4!q2zz'), 'K7M4Q2');
@@ -85,4 +85,19 @@ test('analysis submissions and result reads time out even while reading the resp
   await Promise.all(requests.map((request) => assert.rejects(request, /응답 시간이 초과/)));
   assert.equal(signals.length, requests.length);
   assert.ok(signals.every((signal) => signal.aborted));
+});
+
+test('keeps the side device token per tab for HTTP and WebSocket access', async (t) => {
+  const fetchMock = t.mock.method(globalThis, 'fetch', async (path) => new Response(
+    path === '/device-pairings' ? '{"device_id":"d","experience_id":"e","device_token":"tok_1-x"}' : '[]',
+  ));
+  assert.equal(socketProtocols(), undefined);
+  await api.join('K7M4Q2');
+  await api.devices('e');
+  assert.equal(new Headers(fetchMock.mock.calls[1].arguments[1].headers).get('X-Walkers-Device'), 'tok_1-x');
+  assert.deepEqual(socketProtocols(), ['walkers', 'device.tok_1-x']);
+  clearDeviceToken();
+  await api.devices('e');
+  assert.equal(new Headers(fetchMock.mock.calls[2].arguments[1].headers).get('X-Walkers-Device'), null);
+  assert.equal(socketProtocols(), undefined);
 });

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { socketUrl } from './api.ts';
+import { socketProtocols, socketUrl } from './api.ts';
 import type { DeviceEvent, Id } from './api.ts';
 
 export function useDeviceSocket(id: Id | undefined, onMessage: (event: DeviceEvent) => void) {
@@ -18,7 +18,7 @@ export function useDeviceSocket(id: Id | undefined, onMessage: (event: DeviceEve
     function connect() {
       if (disposed || id === undefined) return;
       setState('connecting');
-      connection = new WebSocket(socketUrl(id));
+      connection = new WebSocket(socketUrl(id), socketProtocols());
       socket.current = connection;
       connection.onopen = () => {
         if (!disposed) setState('open');

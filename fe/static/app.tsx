@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { api, ApiError, pairingCode } from './api.ts';
+import { api, ApiError, clearDeviceToken, pairingCode } from './api.ts';
 import type { Pairing } from './api.ts';
 import { MainDevice } from './main-device.tsx';
 import { SideDevice } from './side-device.tsx';
@@ -32,7 +32,7 @@ function App() {
   }
 
   if (main) return <MainDevice onBack={() => setMain(false)} onLogin={resumeAfterLogin} />;
-  if (pairing) return <SideDevice pairing={pairing} onBack={() => { setPairing(undefined); setCode(''); }} />;
+  if (pairing) return <SideDevice pairing={pairing} onBack={() => { clearDeviceToken(); setPairing(undefined); setCode(''); }} />;
   return <Layout step={0} phase="Walkers" title="어떤 기기로 시작할까요?"
     subtitle="메인 기기는 정면을, 연결 코드로 참여한 기기는 옆모습을 촬영해요."
     panel="로그인 또는 연결 코드로 시작" tone="pink" art="intro" tag="정면 · 측면 워킹 촬영">

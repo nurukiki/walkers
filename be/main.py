@@ -123,14 +123,29 @@ def user(request):
 async def me(request: Request):
     return {"id": user(request)}
 
+DEVICE_PROTOCOL = "walkers"
+
+
+def side_token(conn):
+    """서브 탭이 직접 보낸 기기 토큰. 브라우저 공용 쿠키와 달리 탭마다 따로 전달된다."""
+    if conn.scope["type"] == "websocket":
+        for protocol in conn.scope.get("subprotocols", []):
+            if protocol.startswith("device."):
+                return protocol.removeprefix("device.")
+        return None
+    return conn.headers.get("x-walkers-device") or None
+
+
 def access(request, eid, main=True, *, lock=False):
     query = "SELECT * FROM experiences WHERE id=%s AND status='active' AND expires_at > now()"
     row = db.execute(query + (" FOR UPDATE" if lock else ""), (eid,)).fetchone()
     if not row:
         raise HTTPException(404, "활성 체험을 찾을 수 없습니다.")
-    if row["owner_id"] == request.session.get("user"):
+    explicit = side_token(request)
+    # 서브 토큰을 보낸 탭은 같은 브라우저에 메인 로그인 쿠키가 있어도 서브로 판정한다.
+    if not explicit and row["owner_id"] == request.session.get("user"):
         return row, "front"
-    device = request.session.get("device")
+    device = explicit or request.session.get("device")
     if not main and device and db.execute("""
         SELECT 1 FROM devices WHERE experience_id=%s AND token_hash=%s AND status='connected'
     """, (eid, credential_hash(device))).fetchone():
@@ -174,14 +189,13 @@ async def pair(body: Pair, request: Request):
         if not row:
             raise HTTPException(404, "연결 코드를 확인해 주세요.")
         eid = row["id"]
-        if row["owner_id"] == request.session.get("user"):
-            raise HTTPException(409, "메인 기기와 다른 브라우저에서 서브 기기로 참여해 주세요.")
         current = db.execute("""
             SELECT id, token_hash FROM devices WHERE experience_id=%s AND role='side' AND status='connected'
         """, (eid,)).fetchone()
         if current:
-            if hmac.compare_digest(current["token_hash"], credential_hash(request.session.get("device", ""))):
-                return {"device_id": current["id"], "experience_id": eid}
+            mine = side_token(request) or request.session.get("device") or ""
+            if hmac.compare_digest(current["token_hash"], credential_hash(mine)):
+                return {"device_id": current["id"], "experience_id": eid, "device_token": mine}
             if "side" in peers.get(eid, {}).values():
                 raise HTTPException(409, "이미 측면 기기가 연결되어 있습니다.")
             # 이전 서브 기기가 실시간 연결 없이 남아 있으면(새로고침·쿠키 유실) 유효한 코드로 교체한다.
@@ -193,7 +207,7 @@ async def pair(body: Pair, request: Request):
             INSERT INTO devices (id, experience_id, role, token_hash) VALUES (%s, %s, 'side', %s)
         """, (device_id, eid, credential_hash(device_token)))
     request.session["device"] = device_token
-    return {"device_id": device_id, "experience_id": eid}
+    return {"device_id": device_id, "experience_id": eid, "device_token": device_token}
 
 
 peers = {}
@@ -518,7 +532,7 @@ async def channel(ws: WebSocket, experience_id: str):
         await ws.close(code=1008)
         return
     touch_device(experience_id, role)
-    await ws.accept()
+    await ws.accept(subprotocol=DEVICE_PROTOCOL if DEVICE_PROTOCOL in ws.scope.get("subprotocols", []) else None)
     room = peers.setdefault(experience_id,{})
     room[ws] = role
     other = "side" if role == "front" else "front"

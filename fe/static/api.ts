@@ -11,6 +11,7 @@ export interface Experience {
 export interface Pairing {
   experience_id: Id;
   device_id: Id;
+  device_token?: string;
 }
 
 export interface Device {
@@ -80,8 +81,17 @@ const recording = (value: Id) => `/recordings/${id(value)}`;
 const walking = (value: Id) => `/walking-analyses/${id(value)}`;
 const fashion = (value: Id) => `/fashion-analyses/${id(value)}`;
 
+// 서브로 참여한 탭만 기기 토큰을 가진다. 같은 브라우저의 메인 로그인 쿠키와 섞이지 않도록 탭 메모리에만 둔다.
+let deviceToken: string | undefined;
+
+export function clearDeviceToken() {
+  deviceToken = undefined;
+}
+
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
-  const res = await fetch(path, { credentials: 'same-origin', ...options });
+  const headers = new Headers(options?.headers);
+  if (deviceToken) headers.set('X-Walkers-Device', deviceToken);
+  const res = await fetch(path, { credentials: 'same-origin', ...options, headers });
   if (!res.ok) {
     const body = await res.json().catch(() => null);
     throw new ApiError(res.status, typeof body?.detail === 'string' ? body.detail : `요청을 처리하지 못했어요. (${res.status})`);
@@ -142,7 +152,11 @@ export const api = {
   createExperience: () => post<Experience>('/experiences'),
   experience: (value: Id) => request<Experience>(experience(value)),
   end: (value: Id) => timed((signal) => post<void>(`${experience(value)}/end`, undefined, signal)),
-  join: (code: string) => post<Pairing>('/device-pairings', { pairing_code: code }),
+  join: async (code: string) => {
+    const pairing = await post<Pairing>('/device-pairings', { pairing_code: code });
+    deviceToken = pairing.device_token;
+    return pairing;
+  },
   devices: (value: Id) => request<Device[] | { devices: Device[] }>(`${experience(value)}/devices`).then(
     (data) => Array.isArray(data) ? data : data.devices,
   ),
@@ -184,6 +198,10 @@ export const api = {
 
 export function socketUrl(value: Id, location = window.location) {
   return `${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}/ws${experience(value)}`;
+}
+
+export function socketProtocols(): string[] | undefined {
+  return deviceToken ? ['walkers', `device.${deviceToken}`] : undefined;
 }
 
 export function pairingCode(value: string) {
