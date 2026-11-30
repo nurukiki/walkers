@@ -1,3 +1,6 @@
+import asyncio
+import logging
+import re
 import hmac
 import json
 import os
@@ -12,23 +15,67 @@ from typing import Literal
 
 from authlib.integrations.starlette_client import OAuth, OAuthError
 from fastapi import FastAPI, Form, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, RedirectResponse
+from fastapi.responses import FileResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.middleware.sessions import SessionMiddleware
 
+from .walking import BODY_CONNECTIONS, run_job
 from .database import credential_hash, initialize
 
 root = Path(__file__).resolve().parent
 token = secrets.token_urlsafe
 db: psycopg.Connection
 
+def purge_walking_videos(eid=None):
+    # Only new temporary uploads are eligible. Older stored recordings retain their lifecycle.
+    with db.transaction():
+        files = db.execute("""
+            DELETE FROM media_files m USING experiences e
+            WHERE m.experience_id=e.id AND starts_with(m.storage_key, 'temp-pglo:')
+              AND (e.status='ended' OR e.expires_at <= now())
+              AND (%s::text IS NULL OR e.id=%s)
+            RETURNING m.storage_key
+        """, (eid, eid)).fetchall()
+        for item in files:
+            db.execute("SELECT lo_unlink(%s::oid)", (int(item["storage_key"].split(":")[1]),))
+
+
+async def walking_worker(stop, wake):
+    while not stop.is_set():
+        try:
+            purge_walking_videos()
+            job = db.execute("""
+                SELECT id, recording_id FROM analyses WHERE type='walking' AND status='queued'
+                ORDER BY requested_at LIMIT 1
+            """).fetchone()
+            if job:
+                await asyncio.to_thread(run_job, job["id"], job["recording_id"])
+                continue
+        except Exception:
+            logging.exception("Walking worker error")
+        wake.clear()
+        try:
+            await asyncio.wait_for(wake.wait(), timeout=30)
+        except TimeoutError:
+            pass
+
+
 @asynccontextmanager
 async def lifespan(app):
     global db
     with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True, row_factory=dict_row) as db:
         initialize(db)
-        yield
+        db.execute("UPDATE analyses SET status='queued' WHERE type='walking' AND status='processing'")
+        stop = asyncio.Event()
+        app.state.walking_wake = asyncio.Event()
+        worker = asyncio.create_task(walking_worker(stop, app.state.walking_wake))
+        try:
+            yield
+        finally:
+            stop.set()
+            app.state.walking_wake.set()
+            await worker
 
 app = FastAPI(lifespan=lifespan)
 origin = os.getenv("WALKERS_ORIGIN", "http://localhost:5173").rstrip("/")
@@ -202,6 +249,7 @@ async def end(experience_id: str, request: Request):
             UPDATE devices SET status='disconnected', token_hash=NULL, disconnected_at=now()
             WHERE experience_id=%s AND status='connected'
         """, (experience_id,))
+    purge_walking_videos(experience_id)
     await notify(experience_id, None, {"type":"experience_ended"})
     await close_peers(experience_id, None)
 
@@ -269,8 +317,8 @@ def store_media(eid, kind, mime, body, recording_id=None, camera_view=None):
     db.execute("""
         INSERT INTO media_files (id, experience_id, recording_id, kind, camera_view,
                                  storage_key, content_type, size_bytes)
-        VALUES (%s, %s, %s, %s, %s, 'pglo:' || lo_from_bytea(0, %s)::text, %s, %s)
-    """, (media_id, eid, recording_id, kind, camera_view, body, mime, len(body)))
+        VALUES (%s, %s, %s, %s, %s, %s || lo_from_bytea(0, %s)::text, %s, %s)
+    """, (media_id, eid, recording_id, kind, camera_view, "temp-pglo:" if kind == "video" else "pglo:", body, mime, len(body)))
     return media_id
 
 
@@ -303,10 +351,25 @@ def ai_pending():
     raise HTTPException(501, detail="AI 기능 연동 예정입니다.")
 
 
-@app.post("/recordings/{recording_id}/walking-analyses", tags=["AI 연동 예정"])
+@app.post("/recordings/{recording_id}/walking-analyses", status_code=202)
 async def request_walking(recording_id: str, request: Request):
-    capture(request, recording_id)
-    ai_pending()
+    with db.transaction():
+        recording, _ = capture(request, recording_id, lock=True)
+        if recording["status"] != "stopped":
+            raise HTTPException(409, "촬영을 먼저 종료해 주세요.")
+        existing = db.execute("""
+            SELECT id AS analysis_id, status FROM analyses WHERE recording_id=%s
+              AND type='walking' AND status IN ('queued','processing','completed') LIMIT 1
+        """, (recording_id,)).fetchone()
+        if existing:
+            return existing
+        if not db.execute("SELECT 1 FROM media_files WHERE recording_id=%s", (recording_id,)).fetchone():
+            raise HTTPException(409, "분석할 영상이 없습니다.")
+        aid = token(18)
+        db.execute("""INSERT INTO analyses (id, experience_id, recording_id, type, status)
+                   VALUES (%s,%s,%s,'walking','queued')""", (aid, recording["experience_id"], recording_id))
+    app.state.walking_wake.set()
+    return {"analysis_id": aid, "status": "queued"}
 
 
 class FashionRequest(BaseModel):
@@ -338,8 +401,6 @@ async def request_fashion(experience_id: str, body: FashionRequest, request: Req
     ai_pending()
 
 
-@app.get("/walking-analyses/{analysis_id}", tags=["AI 연동 예정"])
-@app.get("/walking-analyses/{analysis_id}/result", tags=["AI 연동 예정"])
 @app.get("/fashion-analyses/{analysis_id}", tags=["AI 연동 예정"])
 @app.get("/fashion-analyses/{analysis_id}/results", tags=["AI 연동 예정"])
 async def analysis_pending(analysis_id: str, request: Request):
@@ -347,17 +408,89 @@ async def analysis_pending(analysis_id: str, request: Request):
     ai_pending()
 
 
-@app.get("/walking-analyses/{analysis_id}/videos/{camera_view}", tags=["AI 연동 예정"])
+def walking_owner(aid, request):
+    row = db.execute("SELECT * FROM analyses WHERE id=%s AND type='walking'", (aid,)).fetchone()
+    if not row:
+        raise HTTPException(404)
+    access(request, row["experience_id"])
+    return row
+
+
+@app.get("/walking-analyses/{analysis_id}")
+async def walking_status(analysis_id: str, request: Request):
+    row = walking_owner(analysis_id, request)
+    return {"analysis_id": analysis_id, "status": row["status"], "error_code": row["error_code"]}
+
+
+@app.get("/walking-analyses/{analysis_id}/result")
+async def walking_result(analysis_id: str, request: Request):
+    row = walking_owner(analysis_id, request)
+    if row["status"] != "completed":
+        raise HTTPException(409, "분석 결과가 아직 없습니다.")
+    return row["result"]
+
+
+def walking_video(aid, view, request):
+    row = walking_owner(aid, request)
+    item = db.execute("""SELECT storage_key, size_bytes, content_type FROM media_files
+                      WHERE recording_id=%s AND camera_view=%s""", (row["recording_id"], view)).fetchone()
+    if not item:
+        raise HTTPException(404)
+    return item
+
+
+@app.get("/walking-analyses/{analysis_id}/videos/{camera_view}")
 async def replay(analysis_id: str, camera_view: Literal["front", "side"], request: Request):
-    user(request)
-    ai_pending()
+    walking_video(analysis_id, camera_view, request)
+    return {"url": f"/walking-analyses/{analysis_id}/videos/{camera_view}/content"}
 
 
-@app.get("/walking-analyses/{analysis_id}/timeline", tags=["AI 연동 예정"])
+@app.get("/walking-analyses/{analysis_id}/videos/{camera_view}/content")
+async def replay_content(analysis_id: str, camera_view: Literal["front", "side"], request: Request):
+    item = walking_video(analysis_id, camera_view, request)
+    oid = int(item["storage_key"].split(":")[1])
+    size = item["size_bytes"]
+    start, end = 0, size - 1
+    headers = {"Accept-Ranges": "bytes", "Cache-Control": "private, no-store"}
+    requested = request.headers.get("range")
+    if requested:
+        match = re.fullmatch(r"bytes=([0-9]{0,18})-([0-9]{0,18})", requested)
+        if not match or not any(match.groups()):
+            raise HTTPException(416, headers={"Content-Range": f"bytes */{size}"})
+        first, last = match.groups()
+        if first:
+            start = int(first)
+            if last:
+                end = min(end, int(last))
+        else:
+            start = max(0, size - int(last))
+        if start > end:
+            raise HTTPException(416, headers={"Content-Range": f"bytes */{size}"})
+        headers["Content-Range"] = f"bytes {start}-{end}/{size}"
+    headers["Content-Length"] = str(end - start + 1)
+
+    async def chunks():
+        for offset in range(start, end + 1, 256 * 1024):
+            length = min(256 * 1024, end - offset + 1)
+            yield db.execute("SELECT lo_get(%s::oid,%s,%s) AS data", (oid, offset, length)).fetchone()["data"]
+
+    return StreamingResponse(chunks(), status_code=206 if requested else 200,
+                             media_type=item["content_type"], headers=headers)
+
+
+@app.get("/walking-analyses/{analysis_id}/timeline")
 async def timeline(analysis_id: str, request: Request, camera_view: Literal["front", "side"] = "front",
                    start_ms: int | None = None, end_ms: int | None = None):
-    user(request)
-    ai_pending()
+    walking_owner(analysis_id, request)
+    if (start_ms or 0) < 0 or (end_ms is not None and end_ms < (start_ms or 0)):
+        raise HTTPException(422, "조회 시간 범위를 확인해 주세요.")
+    row = db.execute("SELECT frames FROM analysis_timelines WHERE analysis_id=%s AND camera_view=%s",
+                     (analysis_id, camera_view)).fetchone()
+    if not row:
+        raise HTTPException(404)
+    frames = [f for f in row["frames"] if f["time_ms"] >= (start_ms or 0)
+              and (end_ms is None or f["time_ms"] <= end_ms)]
+    return {"frames": frames, "connections": [(str(a), str(b)) for a, b in BODY_CONNECTIONS]}
 
 
 events = {"front": {"camera_status_request","recording_start","recording_stop","recording_cancel"},

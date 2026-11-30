@@ -22,6 +22,7 @@ export interface Device {
 export interface Analysis {
   analysis_id: Id;
   status: Status;
+  error_code?: string | null;
 }
 
 interface RequestDeadline {
@@ -199,7 +200,14 @@ export async function waitForAnalysis(
   for (let i = 0; i <= attempts; i++) {
     signal?.throwIfAborted();
     if (current.status === 'completed' || current.status === 'succeeded') return;
-    if (current.status === 'failed' || current.status === 'cancelled') throw new Error('분석을 마치지 못했어요.');
+    if (current.status === 'failed' || current.status === 'cancelled') {
+      const messages: Record<string, string> = {
+        no_body_detected: '신체 관절을 찾지 못했어요. 어깨부터 발까지 보이도록 다시 촬영해 주세요.',
+        video_too_long: '3분 이내로 다시 촬영해 주세요.',
+        video_decode_failed: '촬영한 영상을 읽을 수 없어요. 다시 촬영해 주세요.',
+      };
+      throw new Error(messages[current.error_code ?? ''] ?? '분석을 마치지 못했어요.');
+    }
     if (i === attempts) break;
     await new Promise<void>((resolve, reject) => {
       const abort = () => {
