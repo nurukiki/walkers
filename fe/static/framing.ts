@@ -16,18 +16,19 @@ export function judgeFraming(poses: Landmark[][], view: View): Framing {
   const pose = poses[0];
   const visible = (point: Landmark | undefined): point is Landmark =>
     Boolean(point && Number.isFinite(point.x) && Number.isFinite(point.y) && (point.visibility ?? 0) >= 0.55);
-  const head = pose?.[0];
-  if (!visible(head) || !pose) return 'not-visible';
+  if (!pose) return 'not-visible';
 
   // Shoulder, hip and heel landmarks for each side of the body.
   const legs = [[11, 23, 29], [12, 24, 30]].map((indices) => indices.map((i) => pose[i]).filter(visible));
   const visibleLegs = legs.filter((side) => side.length === 3);
   if (visibleLegs.length < (view === 'front' ? 2 : 1)) return 'not-visible';
-  const points = [head, ...visibleLegs.flat()];
-  const height = Math.max(...visibleLegs.map((side) => side[2].y)) - head.y;
-  if (head.y < 0.10 || height > 0.85 || visibleLegs.some((side) => side[2].y > 0.95)) return 'too-close';
-  if (height < 0.48) return 'too-far';
-  if (points.some((point) => point.x < 0.08 || point.x > 0.92) || head.x < 0.23 || head.x > 0.77) return 'off-center';
+  const points = visibleLegs.flat();
+  const shoulderY = Math.min(...visibleLegs.map((side) => side[0].y));
+  const centerX = visibleLegs.reduce((sum, side) => sum + side[0].x, 0) / visibleLegs.length;
+  const height = Math.max(...visibleLegs.map((side) => side[2].y)) - shoulderY;
+  if (shoulderY < 0.17 || height > 0.75 || visibleLegs.some((side) => side[2].y > 0.95)) return 'too-close';
+  if (height < 0.38) return 'too-far';
+  if (points.some((point) => point.x < 0.08 || point.x > 0.92) || centerX < 0.23 || centerX > 0.77) return 'off-center';
   return 'ready';
 }
 
