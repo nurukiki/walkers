@@ -131,7 +131,7 @@ def access(request, eid, main=True, *, lock=False):
     if row["owner_id"] == request.session.get("user"):
         return row, "front"
     device = request.session.get("device")
-    if not main and device and request.session.get("user") and db.execute("""
+    if not main and device and db.execute("""
         SELECT 1 FROM devices WHERE experience_id=%s AND token_hash=%s AND status='connected'
     """, (eid, credential_hash(device))).fetchone():
         return row, "side"
@@ -166,7 +166,6 @@ class Pair(BaseModel):
 
 @app.post("/device-pairings")
 async def pair(body: Pair, request: Request):
-    account_id = user(request)
     with db.transaction():
         row = db.execute("""
             SELECT id, owner_id FROM experiences WHERE pairing_code_hash=%s AND status='active'
@@ -175,8 +174,8 @@ async def pair(body: Pair, request: Request):
         if not row:
             raise HTTPException(404, "연결 코드를 확인해 주세요.")
         eid = row["id"]
-        if row["owner_id"] == account_id:
-            raise HTTPException(409, "별도 브라우저 세션에서 측면 기기로 참여해 주세요.")
+        if row["owner_id"] == request.session.get("user"):
+            raise HTTPException(409, "메인 기기와 다른 브라우저에서 서브 기기로 참여해 주세요.")
         current = db.execute("""
             SELECT id, token_hash FROM devices WHERE experience_id=%s AND role='side' AND status='connected'
         """, (eid,)).fetchone()
