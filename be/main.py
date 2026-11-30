@@ -1,3 +1,4 @@
+import hmac
 import json
 import os
 import secrets
@@ -16,18 +17,9 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.middleware.sessions import SessionMiddleware
 
+from .database import credential_hash, initialize
+
 root = Path(__file__).resolve().parent
-schema = """
-CREATE TABLE IF NOT EXISTS experiences (
- experience_id TEXT PRIMARY KEY, owner TEXT NOT NULL, pairing_code TEXT UNIQUE,
- status TEXT DEFAULT 'active', saved INTEGER DEFAULT 0, device TEXT);
-CREATE TABLE IF NOT EXISTS recordings (
- id TEXT PRIMARY KEY, experience TEXT NOT NULL, stopped INTEGER DEFAULT 0);
-CREATE UNIQUE INDEX IF NOT EXISTS active_capture ON recordings(experience) WHERE stopped=0;
-CREATE TABLE IF NOT EXISTS media (
- id TEXT PRIMARY KEY, parent TEXT NOT NULL, kind TEXT NOT NULL, mime TEXT, body BYTEA);
-CREATE UNIQUE INDEX IF NOT EXISTS video_slot ON media(parent,kind) WHERE kind IN ('front','side');
-"""
 token = secrets.token_urlsafe
 db: psycopg.Connection
 
@@ -35,8 +27,7 @@ db: psycopg.Connection
 async def lifespan(app):
     global db
     with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True, row_factory=dict_row) as db:
-        with db.transaction():
-            db.execute(schema)
+        initialize(db)
         yield
 
 app = FastAPI(lifespan=lifespan)
@@ -55,21 +46,29 @@ async def login(request: Request):
     return await oauth.google.authorize_redirect(request, origin + "/auth/google/callback")
 
 @app.get("/auth/google/callback")
-async def callback(request: Request):
+async def callback(request: Request, code: str, state: str):
     try:
         result = await oauth.google.authorize_access_token(request)
     except OAuthError:
         raise HTTPException(401, "Google 인증에 실패했습니다.")
+    profile = result["userinfo"]
+    account = db.execute("""
+        INSERT INTO users (id, google_sub, email, name) VALUES (%s, %s, %s, %s)
+        ON CONFLICT (google_sub) DO UPDATE SET
+            email=EXCLUDED.email, name=EXCLUDED.name, last_login_at=now()
+        RETURNING id
+    """, (profile["sub"], profile["sub"], profile.get("email"), profile.get("name"))).fetchone()
     request.session.clear()
-    request.session["user"] = result["userinfo"]["sub"]
+    request.session["user"] = account["id"]
     return RedirectResponse("/")
 
 @app.post("/auth/logout")
 async def logout(request: Request):
+    user(request)
     request.session.clear()
 
 def user(request):
-    if not request.session.get("user"):
+    if not db.execute("SELECT 1 FROM users WHERE id=%s", (request.session.get("user"),)).fetchone():
         raise HTTPException(401, "로그인이 필요합니다.")
     return request.session["user"]
 
@@ -77,51 +76,74 @@ def user(request):
 async def me(request: Request):
     return {"id": user(request)}
 
-def access(request, eid, main=True):
-    row = db.execute("SELECT * FROM experiences WHERE experience_id=%s", (eid,)).fetchone()
-    if not row or row["status"] != "active":
+def access(request, eid, main=True, *, lock=False):
+    query = "SELECT * FROM experiences WHERE id=%s AND status='active' AND expires_at > now()"
+    row = db.execute(query + (" FOR UPDATE" if lock else ""), (eid,)).fetchone()
+    if not row:
         raise HTTPException(404, "활성 체험을 찾을 수 없습니다.")
-    if row["owner"] == request.session.get("user"):
+    if row["owner_id"] == request.session.get("user"):
         return row, "front"
-    if not main and row["device"] and row["device"] == request.session.get("device"):
+    device = request.session.get("device")
+    if not main and device and request.session.get("user") and db.execute("""
+        SELECT 1 FROM devices WHERE experience_id=%s AND token_hash=%s AND status='connected'
+    """, (eid, credential_hash(device))).fetchone():
         return row, "side"
     raise HTTPException(403, "체험 접근 권한이 없습니다.")
 
-def info(row):
-    return {key: row[key] for key in ("experience_id", "pairing_code", "status")}
 
 @app.post("/experiences")
 async def create(request: Request):
     owner = user(request)
     eid = token(18)
-    while True:
-        code = ''.join(secrets.choice(string.ascii_uppercase + string.digits) for _ in range(6))
-        with db.transaction():
-            if db.execute("INSERT INTO experiences(experience_id,owner,pairing_code) VALUES(%s,%s,%s) ON CONFLICT (pairing_code) DO NOTHING",
-                          (eid, owner, code)).rowcount:
+    with db.transaction():
+        while True:
+            code = ''.join(secrets.choice(string.ascii_uppercase + string.digits) for _ in range(6))
+            if db.execute("""
+                INSERT INTO experiences (id, owner_id, pairing_code_hash) VALUES (%s, %s, %s)
+                ON CONFLICT (pairing_code_hash) DO NOTHING
+            """, (eid, owner, credential_hash(code))).rowcount:
                 break
-    return info(access(request, eid)[0])
+        db.execute("INSERT INTO devices (id, experience_id, role) VALUES (%s, %s, 'front')", (eid, eid))
+    return {"experience_id": eid, "pairing_code": code, "status": "active"}
 
-@app.get("/experiences/{eid}")
-async def experience(eid: str, request: Request):
-    return info(access(request, eid, False)[0])
+
+@app.get("/experiences/{experience_id}")
+async def experience(experience_id: str, request: Request):
+    row, _ = access(request, experience_id, False)
+    return {"experience_id": row["id"], "status": row["status"]}
+
 
 class Pair(BaseModel):
     pairing_code: str = Field(pattern=r"^[A-Z0-9]{6}$")
 
+
 @app.post("/device-pairings")
 async def pair(body: Pair, request: Request):
-    row = db.execute("SELECT * FROM experiences WHERE pairing_code=%s AND status='active'", (body.pairing_code,)).fetchone()
-    if not row:
-        raise HTTPException(404, "연결 코드를 확인해 주세요.")
-    device = row["device"]
-    if device and device != request.session.get("device"):
-        raise HTTPException(409, "이미 측면 기기가 연결되어 있습니다.")
-    device = device or token(24)
+    account_id = user(request)
     with db.transaction():
-        db.execute("UPDATE experiences SET device=%s WHERE experience_id=%s", (device, row["experience_id"]))
-    request.session["device"] = device
-    return {"device_id": device, "experience_id": row["experience_id"]}
+        row = db.execute("""
+            SELECT id, owner_id FROM experiences WHERE pairing_code_hash=%s AND status='active'
+              AND pairing_expires_at > now() AND expires_at > now() FOR UPDATE
+        """, (credential_hash(body.pairing_code),)).fetchone()
+        if not row:
+            raise HTTPException(404, "연결 코드를 확인해 주세요.")
+        eid = row["id"]
+        if row["owner_id"] == account_id:
+            raise HTTPException(409, "별도 브라우저 세션에서 측면 기기로 참여해 주세요.")
+        current = db.execute("""
+            SELECT id, token_hash FROM devices WHERE experience_id=%s AND role='side' AND status='connected'
+        """, (eid,)).fetchone()
+        if current:
+            if not hmac.compare_digest(current["token_hash"], credential_hash(request.session.get("device", ""))):
+                raise HTTPException(409, "이미 측면 기기가 연결되어 있습니다.")
+            return {"device_id": current["id"], "experience_id": eid}
+        device_id, device_token = token(18), token(32)
+        db.execute("""
+            INSERT INTO devices (id, experience_id, role, token_hash) VALUES (%s, %s, 'side', %s)
+        """, (device_id, eid, credential_hash(device_token)))
+    request.session["device"] = device_token
+    return {"device_id": device_id, "experience_id": eid}
+
 
 peers = {}
 
@@ -133,11 +155,19 @@ async def notify(eid, role, event):
             except (RuntimeError, OSError):
                 pass
 
-@app.get("/experiences/{eid}/devices")
-async def devices(eid: str, request: Request):
-    row, _ = access(request, eid, False)
-    return [dict(camera_view="front", device_id=eid, status="connected")] + (
-        [dict(camera_view="side", device_id=row["device"], status="connected" if "side" in peers.get(eid, {}).values() else "disconnected")] if row["device"] else [])
+@app.get("/experiences/{experience_id}/devices")
+async def devices(experience_id: str, request: Request):
+    access(request, experience_id, False)
+    connected_roles = peers.get(experience_id, {}).values()
+    rows = db.execute("""
+        SELECT id, role FROM devices WHERE experience_id=%s AND status='connected' ORDER BY role
+    """, (experience_id,))
+    return [
+        {"device_id": row["id"], "camera_view": row["role"],
+         "status": "connected" if row["role"] == "front" or row["role"] in connected_roles else "disconnected"}
+        for row in rows
+    ]
+
 
 async def close_peers(eid, role):
     for ws, side in list(peers.get(eid, {}).items()):
@@ -147,47 +177,62 @@ async def close_peers(eid, role):
             except (RuntimeError, OSError):
                 pass
 
-@app.delete("/experiences/{eid}/devices/{device}")
-async def disconnect(eid: str, device: str, request: Request):
-    row, _ = access(request, eid, False)
-    if device != row["device"]:
-        raise HTTPException(404)
+@app.delete("/experiences/{experience_id}/devices/{device_id}")
+async def disconnect(experience_id: str, device_id: str, request: Request):
     with db.transaction():
-        db.execute("UPDATE experiences SET device=NULL WHERE experience_id=%s", (eid,))
-    await notify(eid, None, {"type":"device_disconnected","camera_view":"side"})
-    await close_peers(eid, "side")
+        access(request, experience_id, False, lock=True)
+        changed = db.execute("""
+            UPDATE devices SET status='disconnected', token_hash=NULL, disconnected_at=now()
+            WHERE id=%s AND experience_id=%s AND role='side' AND status='connected'
+        """, (device_id, experience_id)).rowcount
+        if not changed:
+            raise HTTPException(404)
+    await notify(experience_id, None, {"type":"device_disconnected","camera_view":"side"})
+    await close_peers(experience_id, "side")
 
-@app.post("/experiences/{eid}/end")
-async def end(eid: str, request: Request):
-    access(request, eid)
+@app.post("/experiences/{experience_id}/end")
+async def end(experience_id: str, request: Request):
     with db.transaction():
-        db.execute("UPDATE experiences SET status='ended', device=NULL WHERE experience_id=%s", (eid,))
-        db.execute("UPDATE recordings SET stopped=1 WHERE experience=%s", (eid,))
-    await notify(eid, None, {"type":"experience_ended"})
-    await close_peers(eid, None)
+        access(request, experience_id, lock=True)
+        db.execute("UPDATE experiences SET status='ended', ended_at=now(), pairing_code_hash=NULL WHERE id=%s", (experience_id,))
+        db.execute("""
+            UPDATE recordings SET status='stopped', stopped_at=now()
+            WHERE experience_id=%s AND status='recording'
+        """, (experience_id,))
+        db.execute("""
+            UPDATE devices SET status='disconnected', token_hash=NULL, disconnected_at=now()
+            WHERE experience_id=%s AND status='connected'
+        """, (experience_id,))
+    await notify(experience_id, None, {"type":"experience_ended"})
+    await close_peers(experience_id, None)
 
-@app.post("/experiences/{eid}/recordings")
-async def start(eid: str, request: Request):
-    access(request, eid)
+@app.post("/experiences/{experience_id}/recordings")
+async def start(experience_id: str, request: Request):
     rid = token(18)
     try:
         with db.transaction():
-            db.execute("INSERT INTO recordings(id,experience) VALUES(%s,%s)", (rid,eid))
+            access(request, experience_id, lock=True)
+            db.execute("INSERT INTO recordings (id, experience_id) VALUES (%s, %s)", (rid, experience_id))
     except psycopg.errors.UniqueViolation:
         raise HTTPException(409, "진행 중인 촬영이 있습니다.")
     return {"recording_id": rid}
 
-def capture(request, rid, main=True):
+def capture(request, rid, main=True, *, lock=False):
     row = db.execute("SELECT * FROM recordings WHERE id=%s", (rid,)).fetchone()
     if not row:
         raise HTTPException(404)
-    return row, access(request, row["experience"], main)[1]
+    role = access(request, row["experience_id"], main, lock=lock)[1]
+    if lock:
+        row = db.execute("SELECT * FROM recordings WHERE id=%s", (rid,)).fetchone()
+    return row, role
 
-@app.post("/recordings/{rid}/stop")
-async def stop(rid: str, request: Request):
-    capture(request, rid)
+@app.post("/recordings/{recording_id}/stop")
+async def stop(recording_id: str, request: Request):
     with db.transaction():
-        db.execute("UPDATE recordings SET stopped=1 WHERE id=%s", (rid,))
+        capture(request, recording_id, lock=True)
+        db.execute("""
+            UPDATE recordings SET status='stopped', stopped_at=now() WHERE id=%s AND status='recording'
+        """, (recording_id,))
 
 async def payload(file, allowed, limit):
     mime = (file.content_type or "").split(";")[0]
@@ -200,51 +245,68 @@ async def payload(file, allowed, limit):
         raise HTTPException(413 if body else 422)
     return mime, body
 
-@app.post("/recordings/{rid}/videos")
-async def video(rid: str, request: Request, file: UploadFile, camera_view: Literal["front","side"] = Form()):
-    def validate():
-        row, role = capture(request, rid, False)
+@app.post("/recordings/{recording_id}/videos")
+async def video(recording_id: str, request: Request, file: UploadFile, camera_view: Literal["front","side"] = Form()):
+    def validate(*, lock=False):
+        row, role = capture(request, recording_id, False, lock=lock)
         if role != camera_view:
             raise HTTPException(403)
         return row
     validate()
     mime, body = await payload(file, {"video/mp4","video/webm"}, 64 << 20)
-    row = validate()
-    if db.execute("SELECT 1 FROM media WHERE parent=%s AND kind=%s", (rid,camera_view)).fetchone():
-        return
-    if row["stopped"]:
-        raise HTTPException(409)
     with db.transaction():
-        db.execute("INSERT INTO media VALUES(%s,%s,%s,%s,%s)", (token(18),rid,camera_view,mime,body))
+        row = validate(lock=True)
+        if db.execute("""
+            SELECT 1 FROM media_files WHERE recording_id=%s AND camera_view=%s AND kind='video'
+        """, (recording_id, camera_view)).fetchone():
+            return
+        if row["status"] != "recording":
+            raise HTTPException(409)
+        store_media(row["experience_id"], "video", mime, body, recording_id, camera_view)
+
+
+def store_media(eid, kind, mime, body, recording_id=None, camera_view=None):
+    media_id = token(18)
+    db.execute("""
+        INSERT INTO media_files (id, experience_id, recording_id, kind, camera_view,
+                                 storage_key, content_type, size_bytes)
+        VALUES (%s, %s, %s, %s, %s, 'pglo:' || lo_from_bytea(0, %s)::text, %s, %s)
+    """, (media_id, eid, recording_id, kind, camera_view, body, mime, len(body)))
+    return media_id
+
 
 @app.get("/fashion-styles")
 async def styles(request: Request):
     user(request)
-    return [{"id": key, "name": name} for key,name in [("casual","캐주얼"),("formal","포멀"),("sporty","스포티")]]
+    return db.execute("SELECT id, name FROM fashion_styles WHERE is_active ORDER BY code").fetchall()
 
-@app.post("/experiences/{eid}/fashion-images")
-async def image(eid: str, request: Request, file: UploadFile):
-    access(request,eid)
+@app.post("/experiences/{experience_id}/fashion-images")
+async def image(experience_id: str, request: Request, file: UploadFile):
+    access(request,experience_id)
     mime, body = await payload(file, {"image/jpeg","image/png","image/webp"}, 10 << 20)
-    access(request,eid)
-    iid = token(18)
     with db.transaction():
-        db.execute("INSERT INTO media VALUES(%s,%s,%s,%s,%s)", (iid,eid,"image",mime,body))
+        access(request, experience_id, lock=True)
+        iid = store_media(experience_id, "image", mime, body)
     return {"image_id": iid}
 
-@app.post("/experiences/{eid}/results/save")
-async def save(eid: str, request: Request):
-    access(request,eid)
+@app.post("/experiences/{experience_id}/results/save")
+async def save(experience_id: str, request: Request):
     with db.transaction():
-        db.execute("UPDATE experiences SET saved=1 WHERE experience_id=%s", (eid,))
+        access(request, experience_id, lock=True)
+        if not db.execute("""
+            SELECT 1 FROM analyses WHERE experience_id=%s
+              AND status IN ('completed', 'succeeded') AND result IS NOT NULL
+        """, (experience_id,)).fetchone():
+            raise HTTPException(409, "저장할 완료된 분석 결과가 없습니다.")
+        db.execute("UPDATE experiences SET result_saved_at=COALESCE(result_saved_at, now()) WHERE id=%s", (experience_id,))
 
 def ai_pending():
     raise HTTPException(501, detail="AI 기능 연동 예정입니다.")
 
 
-@app.post("/recordings/{rid}/walking-analyses", tags=["AI 연동 예정"])
-async def request_walking(rid: str, request: Request):
-    capture(request, rid)
+@app.post("/recordings/{recording_id}/walking-analyses", tags=["AI 연동 예정"])
+async def request_walking(recording_id: str, request: Request):
+    capture(request, recording_id)
     ai_pending()
 
 
@@ -254,24 +316,26 @@ class FashionRequest(BaseModel):
 
 
 def image_owner(iid, request):
-    row = db.execute("SELECT parent FROM media WHERE id=%s AND kind='image'", (iid,)).fetchone()
+    row = db.execute("SELECT experience_id FROM media_files WHERE id=%s AND kind='image'", (iid,)).fetchone()
     if not row:
         raise HTTPException(404)
-    access(request, row["parent"])
-    return row["parent"]
+    access(request, row["experience_id"])
+    return row["experience_id"]
 
 
-@app.post("/fashion-images/{iid}/quality-check", tags=["AI 연동 예정"])
-async def quality(iid: str, request: Request):
-    image_owner(iid, request)
+@app.post("/fashion-images/{image_id}/quality-check", tags=["AI 연동 예정"])
+async def quality(image_id: str, request: Request):
+    image_owner(image_id, request)
     ai_pending()
 
 
-@app.post("/experiences/{eid}/fashion-analyses", tags=["AI 연동 예정"])
-async def request_fashion(eid: str, body: FashionRequest, request: Request):
-    access(request, eid)
-    if image_owner(body.image_id, request) != eid:
+@app.post("/experiences/{experience_id}/fashion-analyses", tags=["AI 연동 예정"])
+async def request_fashion(experience_id: str, body: FashionRequest, request: Request):
+    access(request, experience_id)
+    if image_owner(body.image_id, request) != experience_id:
         raise HTTPException(404)
+    if not db.execute("SELECT 1 FROM fashion_styles WHERE id=%s AND is_active", (body.preferred_style_id,)).fetchone():
+        raise HTTPException(404, "선호 스타일을 찾을 수 없습니다.")
     ai_pending()
 
 
@@ -300,24 +364,32 @@ async def timeline(analysis_id: str, request: Request, camera_view: Literal["fro
 events = {"front": {"camera_status_request","recording_start","recording_stop","recording_cancel"},
           "side": {"camera_ready","camera_closed","recording_started","recording_failed","video_uploaded","video_upload_failed"}}
 
-@app.websocket("/ws/experiences/{eid}")
-async def channel(ws: WebSocket, eid: str):
+def touch_device(eid, role):
+    db.execute("""
+        UPDATE devices SET last_seen_at=now() WHERE experience_id=%s AND role=%s AND status='connected'
+    """, (eid, role))
+
+
+@app.websocket("/ws/experiences/{experience_id}")
+async def channel(ws: WebSocket, experience_id: str):
     if ws.headers.get("origin") != origin:
         await ws.close(code=1008)
         return
     try:
-        _, role = access(ws,eid,False)
+        _, role = access(ws,experience_id,False)
     except HTTPException:
         await ws.close(code=1008)
         return
+    touch_device(experience_id, role)
     await ws.accept()
-    room = peers.setdefault(eid,{})
+    room = peers.setdefault(experience_id,{})
     room[ws] = role
     other = "side" if role == "front" else "front"
     try:
         while True:
             msg = await ws.receive_json()
-            access(ws,eid,False)
+            access(ws,experience_id,False)
+            touch_device(experience_id, role)
             kind = msg.get("type") if isinstance(msg,dict) else None
             if not isinstance(kind,str) or kind not in events[role]:
                 continue
@@ -326,18 +398,18 @@ async def channel(ws: WebSocket, eid: str):
                 event["camera_view"] = role
             if not kind.startswith("camera_"):
                 rid = msg.get("recording_id")
-                if not isinstance(rid,str) or not db.execute("SELECT 1 FROM recordings WHERE id=%s AND experience=%s", (rid,eid)).fetchone():
+                if not isinstance(rid,str) or not db.execute("SELECT 1 FROM recordings WHERE id=%s AND experience_id=%s", (rid,experience_id)).fetchone():
                     continue
                 event["recording_id"] = rid
-            await notify(eid,other,event)
+            await notify(experience_id,other,event)
     except (WebSocketDisconnect, HTTPException, RuntimeError, json.JSONDecodeError):
         pass
     finally:
         room.pop(ws,None)
         if role not in room.values():
-            await notify(eid,other,{"type":"device_disconnected","camera_view":role})
+            await notify(experience_id,other,{"type":"device_disconnected","camera_view":role})
         if not room:
-            peers.pop(eid,None)
+            peers.pop(experience_id,None)
 
 dist = root.parent / "fe/dist"
 if dist.is_dir():

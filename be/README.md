@@ -15,6 +15,14 @@ export GOOGLE_CLIENT_SECRET='구글 웹 클라이언트 시크릿'
 
 Google OAuth 승인 리디렉션 URI는 `WALKERS_ORIGIN` 뒤에 `/auth/google/callback`을 붙인 주소입니다. 개발 시 별도 터미널에서 fe/README.md의 Vite 프록시를 실행합니다. 운영 시 프론트엔드를 먼저 빌드하고 WALKERS_ORIGIN을 브라우저가 사용하는 HTTPS 주소로 설정합니다. WebSocket 연결은 프로세스 메모리에서 관리하므로 서버 워커는 하나를 사용합니다.
 
-PostgreSQL 데이터베이스와 테이블 생성 권한을 가진 계정을 준비하고 DATABASE_URL을 설정합니다. 시작 시 테이블을 생성하며 미디어는 BYTEA로 저장합니다. 기존 SQLite 파일은 자동 이전하지 않습니다. SESSION_SECRET은 재시작 후에도 같은 값을 사용합니다.
+## PostgreSQL 초기화 및 이전
 
-AI 요청은 모델을 호출하지 않고 HTTP 501과 프론트가 표시할 한국어 안내를 반환합니다. 결과 저장 호출은 체험에 저장 의사를 기록합니다.
+서버는 시작할 때 `DATABASE_URL`의 데이터베이스에 연결하여 [schema.sql](schema.sql)의 8개 테이블과 인덱스를 초기화합니다. 개발용 DB 계정은 대상 스키마에 테이블을 생성할 수 있어야 합니다. 원본 영상과 사진은 PostgreSQL Large Object에 저장하고 `media_files.storage_key`에 `pglo:<OID>` 참조를 기록합니다. DB 백업에는 Large Object도 포함합니다.
+
+이전 버전의 PostgreSQL 테이블이 있으면 서버 시작 시 새 구조로 옮깁니다. 기존 테이블은 `walkers_legacy` 스키마에 보관합니다. 전환에는 기존 테이블의 소유권과 스키마 생성 권한이 필요합니다. 이전 테이블에는 평문 참여 코드와 기기 식별자가 남아 있으므로 운영 계정의 접근 권한을 관리하세요. 과거 기록에 없었던 시각은 이전 시점으로 채웁니다. SQLite 파일은 별도 이전이 필요합니다.
+
+새 참여 코드는 발급 후 15분, 체험은 생성 후 2시간 동안 유효합니다. 참여 코드는 체험 생성 응답에서 받습니다. PostgreSQL에는 참여 코드와 서브 기기 토큰의 HMAC을 저장하며 `SESSION_SECRET`은 재시작 후에도 같은 값을 사용합니다.
+
+AI API는 연동 예정 안내를 반환합니다. `analyses`와 `analysis_timelines`는 향후 분석 작업 및 결과를 저장하는 스키마입니다.
+
+서브 기기는 Google 로그인 후 연결 코드로 참여합니다. 결과 저장 확정에는 해당 체험의 완료된 분석 결과가 필요합니다.
