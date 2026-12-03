@@ -42,7 +42,7 @@ def purge_expired_media(eid=None):
             FOR UPDATE OF m
         """, (eid, eid)).fetchall()
         for photo in photos:
-            db.execute("SELECT lo_unlink(%s::oid)", (photo["oid"],))
+            db.execute("SELECT lo_unlink(oid) FROM pg_largeobject_metadata WHERE oid=%s::oid", (photo["oid"],))
             db.execute("UPDATE media_files SET storage_key='purged:' || id, size_bytes=0 WHERE id=%s",
                        (photo["id"],))
         files = db.execute("""
@@ -53,13 +53,24 @@ def purge_expired_media(eid=None):
             RETURNING m.storage_key
         """, (eid, eid)).fetchall()
         for item in files:
-            db.execute("SELECT lo_unlink(%s::oid)", (int(item["storage_key"].split(":")[1]),))
+            db.execute("SELECT lo_unlink(oid) FROM pg_largeobject_metadata WHERE oid=%s::oid", (int(item["storage_key"].split(":")[1]),))
+
+
+def try_purge_expired_media(eid=None):
+    try:
+        purge_expired_media(eid)
+    except Exception:
+        logging.exception("Expired media cleanup failed; will retry")
 
 
 async def walking_worker(stop, wake):
+    loop = asyncio.get_running_loop()
+    next_cleanup = 0.0
     while not stop.is_set():
+        if loop.time() >= next_cleanup:
+            try_purge_expired_media()
+            next_cleanup = loop.time() + 30
         try:
-            purge_expired_media()
             job = db.execute("""
                 SELECT * FROM analyses WHERE status='queued'
                 ORDER BY requested_at LIMIT 1
@@ -286,7 +297,7 @@ async def end(experience_id: str, request: Request):
             UPDATE devices SET status='disconnected', token_hash=NULL, disconnected_at=now()
             WHERE experience_id=%s AND status='connected'
         """, (experience_id,))
-    purge_expired_media(experience_id)
+    try_purge_expired_media(experience_id)
     await notify(experience_id, None, {"type":"experience_ended"})
     await close_peers(experience_id, None)
 
