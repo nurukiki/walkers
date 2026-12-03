@@ -3,10 +3,10 @@ from math import atan2, degrees, hypot
 from statistics import median, pstdev
 
 
+from .contact import score_contacts
+
 def measure(frames, aspect, view):
     samples = []
-    peaks = []
-    window = []
     for frame in frames:
         t = frame["time_ms"]
         p = {int(k): (v["x"] * aspect, v["y"]) for k, v in frame["joints"].items()}
@@ -18,33 +18,13 @@ def measure(frames, aspect, view):
                 if hypot(ax,ay)*hypot(bx,by) > 1e-6:
                     values[label] = round(degrees(atan2(abs(ax*by-ay*bx), ax*bx+ay*by)),1)
         trunks = [(p[h][0]-p[s][0], p[h][1]-p[s][1]) for s,h in [(11,23),(12,24)] if s in p and h in p]
-        gap_visible = False
         if trunks:
             dx,dy = map(median,zip(*trunks))
             length = hypot(dx,dy)
             if length > 0.03:
                 values["trunk_deg"] = round(degrees(atan2(dx,dy)),1)
-                if view == "side" and 29 in p and 30 in p:
-                    gap_visible = True
-                    gap = (p[29][0]-p[30][0])/length
-                    if window and t-window[-1][0] > 350:
-                        window.clear()
-                        peaks.clear()
-                    window.append((t,gap))
-                    window = window[-3:]
-                    if len(window)==3:
-                        a,b,c = window
-                        if abs(a[1]) < abs(b[1]) >= abs(c[1]) and abs(b[1]) >= 0.2:
-                            if not peaks or (b[0]-peaks[-1][0]>=250 and (b[1]*peaks[-1][1]<0 or b[0]-peaks[-1][0]>1500)):
-                                if peaks and b[0]-peaks[-1][0]<=1500 and b[1]*peaks[-1][1]<0:
-                                    samples[-1]["step_interval_ms"] = b[0]-peaks[-1][0]
-                                samples[-1]["step_length_ratio"] = round(abs(b[1]),2)
-                                peaks.append(b)
-        if not gap_visible:
-            window.clear()
-            peaks.clear()
         samples.append(values)
-    metrics = []
+    metrics = [score_contacts(frames, samples, aspect)] if view == "side" else []
     for key,label,unit,fn in [
         ("left_knee_deg","왼쪽 무릎 각도","°",median), ("right_knee_deg","오른쪽 무릎 각도","°",median),
         ("trunk_deg","상체 기울기 변동","°",pstdev), ("step_length_ratio","추정 보폭 / 몸통 길이","배",median),
@@ -60,7 +40,7 @@ def measure(frames, aspect, view):
             elif key=="trunk_deg":
                 feedback = f"상체 기울기는 {min(vals):.1f}°에서 {max(vals):.1f}° 사이였어요. 상체가 움직인 구간을 확인해 보세요."
             elif key=="step_length_ratio":
-                feedback = f"발뒤꿈치 간격이 가장 클 때 몸통 길이의 {max(vals):.2f}배였어요. 좌우 걸음의 크기를 비교해 보세요."
+                feedback = f"접지 시점 중 최대 간격은 몸통 길이의 {max(vals):.2f}배였어요. 좌우 걸음의 크기를 비교해 보세요."
             else:
                 feedback = f"가장 굽혀졌을 때의 영상상 각도는 {min(vals):.1f}°예요."
         metrics.append({"label": ("정면 " if view=="front" else "측면 ")+label,
