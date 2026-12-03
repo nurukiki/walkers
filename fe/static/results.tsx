@@ -35,6 +35,8 @@ export function Results({ walking, fashion, analysisId, busy, error, onBack, onS
   const [url, setUrl] = useState('');
   const [videoError, setVideoError] = useState('');
   const [replayAttempt, setReplayAttempt] = useState(0);
+  const [timelineAttempt, setTimelineAttempt] = useState(0);
+  const [timelineError, setTimelineError] = useState(false);
   const [overlay, setOverlay] = useState<Timeline>();
   const [position, setPosition] = useState(0);
   const video = useRef<HTMLVideoElement>(null);
@@ -49,11 +51,20 @@ export function Results({ walking, fashion, analysisId, busy, error, onBack, onS
     void api.replay(analysisId, camera, { signal }).then(({ url }) => { if (!signal.aborted) setUrl(url); }).catch(() => {
       if (!signal.aborted) setVideoError('영상을 불러오지 못했어요. 다시 시도하거나 다른 시점을 선택해 주세요.');
     });
-    void api.timeline(analysisId, camera, undefined, undefined, { signal }).then((data) => {
-      if (!signal.aborted) setOverlay({ ...data, frames: [...data.frames].sort((a, b) => a.time_ms - b.time_ms) });
-    }).catch(() => { if (!signal.aborted) setOverlay(undefined); });
     return () => controller.abort();
   }, [analysisId, camera, replayAttempt, tab]);
+
+  useEffect(() => {
+    if (tab !== 'walking') return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    setTimelineError(false);
+    setOverlay(undefined);
+    void api.timeline(analysisId, camera, undefined, undefined, { signal }).then((data) => {
+      if (!signal.aborted) setOverlay({ ...data, frames: [...data.frames].sort((a, b) => a.time_ms - b.time_ms) });
+    }).catch(() => { if (!signal.aborted) setTimelineError(true); });
+    return () => controller.abort();
+  }, [analysisId, camera, timelineAttempt, tab]);
 
   useEffect(() => {
     const el = video.current;
@@ -128,7 +139,7 @@ export function Results({ walking, fashion, analysisId, busy, error, onBack, onS
       <video ref={video} src={url} aria-label="워킹 분석 영상" playsInline controls
         onError={() => { setUrl(''); setVideoError('분석 영상을 재생하지 못했어요.'); }}
         onTimeUpdate={(event) => setPosition(Math.floor(event.currentTarget.currentTime * 1000))} />
-      <canvas ref={canvas} aria-hidden="true" />
+      {overlay && <canvas ref={canvas} aria-hidden="true" />}
     </> : undefined}
     beneath={tab === 'walking' ? <>
       {url && measurements.length > 0 && <p>{measurements.map(([name,value,unit]) => `${name} ${value}${unit}`).join(' · ')}</p>}
@@ -137,6 +148,10 @@ export function Results({ walking, fashion, analysisId, busy, error, onBack, onS
         <Button data-secondary aria-pressed={camera === 'side'} onClick={() => changeView('side')}>측면 영상</Button>
         {metric?.start_ms !== undefined && url && <Button data-secondary onClick={() => seek(metric)}>{timestamp(metric.start_ms)} 구간 보기</Button>}
       </Buttons>
+      <div role="status">{timelineError && <Notice>관절선과 시간별 워킹 지표를 불러오지 못했어요.</Notice>}</div>
+      {timelineError && <Buttons><Button data-secondary onClick={() => setTimelineAttempt(n => n + 1)}>
+        타임라인 다시 불러오기
+      </Button></Buttons>}
       {videoError && <>
         <Notice role="status">{videoError}</Notice>
         <Buttons><Button data-secondary onClick={() => {
