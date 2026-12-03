@@ -10,7 +10,7 @@ import { Results } from './results.tsx';
 import { useAction, useDeviceSocket } from './session.ts';
 
 type Screen = 'login' | 'pair' | 'camera' | 'record' | 'finishing' | 'recorded' | 'walking' |
-  'style' | 'photo' | 'checking' | 'fashion' | 'result' | 'saved';
+  'connection' | 'style' | 'photo' | 'checking' | 'fashion' | 'result' | 'saved';
 interface Capture {
   id: Id;
   media: ReturnType<typeof record>;
@@ -288,6 +288,10 @@ export function MainDevice({ onBack, onLogin }: { onBack: () => void; onLogin: (
   }
 
   async function prepareFashion() {
+    if (!(await api.fashionConnection()).configured) {
+      setScreen('connection');
+      return;
+    }
     const choices = await api.styles();
     setStyles(choices);
     setScreen('style');
@@ -318,6 +322,11 @@ export function MainDevice({ onBack, onLogin }: { onBack: () => void; onLogin: (
       }
       imageId = image_id;
     } catch (err) {
+      if (err instanceof ApiError && err.status === 503) {
+        camera.close();
+        setScreen('connection');
+        return;
+      }
       if (!signal.aborted) setScreen('photo');
       throw err;
     }
@@ -334,7 +343,15 @@ export function MainDevice({ onBack, onLogin }: { onBack: () => void; onLogin: (
   async function showCombined() {
     if (!walkTask.current || !fashionTask.current) throw new Error('분석할 촬영 결과가 없어요.');
     setScreen('fashion');
-    const [walk, fashion] = await Promise.all([walkTask.current.run(), fashionTask.current.run()]);
+    let walk: Feedback, fashion: Feedback;
+    try {
+      [walk, fashion] = await Promise.all([walkTask.current.run(), fashionTask.current.run()]);
+    } catch (err) {
+      if (!(err instanceof ApiError) || err.status !== 503) throw err;
+      fashionTask.current = null;
+      setScreen('connection');
+      return;
+    }
     setWalkingResult(walk);
     setFashionResult(fashion);
     setScreen('result');
@@ -462,8 +479,14 @@ export function MainDevice({ onBack, onLogin }: { onBack: () => void; onLogin: (
     {error()}
   </Layout>;
 
+  if (screen === 'connection') return <Layout role={mainRole} step={3} phase="패션 평가" title="API 연결 필요"
+    subtitle="Gemini에 연결되면 착장 평가를 이용할 수 있어요." panel="패션 평가 연결" tone="stone" art="outfit" tag="패션 분석">
+    <Buttons><Button onClick={() => void action.run(prepareFashion)}>다시 확인</Button>
+      <Button data-secondary onClick={() => setScreen('recorded')}>결과 선택으로 돌아가기</Button></Buttons>
+  </Layout>;
+
   if (screen === 'style') return <Layout role={mainRole} step={3} phase="패션 준비" title="어떤 스타일을 선호하세요?"
-    subtitle="평소 선호하는 스타일을 선택하고 현재 착장과 비교해 보세요." panel="스타일 취향" tone="pink" art="outfit" tag="패션 분석 · 스타일 선택">
+    subtitle="선호 스타일을 선택해 주세요. 촬영한 착장 사진을 Google Gemini에 보내 평가해요." panel="스타일 취향" tone="pink" art="outfit" tag="패션 분석 · 스타일 선택">
     <label htmlFor="style">선호 스타일</label>
     <Select id="style" value={styleId} onChange={(event) => setStyleId(event.target.value)}>
       <option value="">스타일을 선택해 주세요</option>

@@ -8,7 +8,7 @@ const timestamp = (ms: number) => {
   return `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
 };
 
-function closestFrame(frames: Timeline['frames'], time: number) {
+function closestFrame<T extends { time_ms: number }>(frames: T[], time: number) {
   let low = 0;
   let high = frames.length;
   while (low < high) {
@@ -112,6 +112,13 @@ export function Results({ walking, fashion, analysisId, busy, error, onBack, onS
     if (video.current && item.start_ms !== undefined) video.current.currentTime = item.start_ms / 1000;
   }
 
+  const sample = closestFrame(overlay?.series ?? [], position);
+  const measurements = sample && Math.abs(sample.time_ms-position)<=250 ? [
+    ['왼쪽 무릎', sample.left_knee_deg, '°'], ['오른쪽 무릎', sample.right_knee_deg, '°'],
+    ['상체 기울기', sample.trunk_deg, '°'], ['추정 보폭 / 몸통 길이', sample.step_length_ratio, '배'],
+    ['걸음 간격', sample.step_interval_ms, 'ms'],
+  ].filter(([,value]) => value !== undefined) : [];
+
   return <Layout role="메인 · 정면" step={3} phase={fashion ? '통합 결과' : '워킹 결과'}
     title={tab === 'walking' ? '걸음의 변화를 확인하세요' : '선호 스타일과 착장을 비교해요'}
     subtitle={tab === 'walking' ? '촬영한 영상과 항목별 피드백을 함께 확인해 보세요.' : '촬영한 착장과 선택한 스타일을 비교한 결과예요.'}
@@ -124,6 +131,7 @@ export function Results({ walking, fashion, analysisId, busy, error, onBack, onS
       <canvas ref={canvas} aria-hidden="true" />
     </> : undefined}
     beneath={tab === 'walking' ? <>
+      {url && measurements.length > 0 && <p>{measurements.map(([name,value,unit]) => `${name} ${value}${unit}`).join(' · ')}</p>}
       <Buttons aria-label="영상 시점">
         <Button data-secondary aria-pressed={camera === 'front'} onClick={() => changeView('front')}>정면 영상</Button>
         <Button data-secondary aria-pressed={camera === 'side'} onClick={() => changeView('side')}>측면 영상</Button>

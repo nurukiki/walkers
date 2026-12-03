@@ -9,6 +9,8 @@ import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
+from .gait import measure
+
 MODEL = Path(__file__).with_name("models") / "pose_landmarker_lite.task"
 BODY_CONNECTIONS = [
     (11, 12), (11, 13), (13, 15), (15, 17), (15, 19), (17, 19), (15, 21),
@@ -64,7 +66,7 @@ def infer_video(path):
         video.release()
     if not frames:
         raise ValueError("video_decode_failed")
-    return frames
+    return frames, w / h
 
 
 def run_job(aid, rid):
@@ -86,10 +88,12 @@ def run_job(aid, rid):
                                                  (oid, offset, 1 << 20)).fetchone()
                             source.write(block["data"])
                         source.flush()
-                        frames = infer_video(source.name)
+                        frames, aspect = infer_video(source.name)
                     view = item["camera_view"]
-                    conn.execute("INSERT INTO analysis_timelines (analysis_id,camera_view,frames) VALUES (%s,%s,%s)",
-                                 (aid, view, Jsonb(frames)))
+                    series, gait_metrics = measure(frames, aspect, view)
+                    metrics.extend(gait_metrics)
+                    conn.execute("INSERT INTO analysis_timelines (analysis_id,camera_view,frames,series) VALUES (%s,%s,%s,%s)",
+                                 (aid, view, Jsonb(frames), Jsonb(series)))
                     count = sum(bool(frame["joints"]) for frame in frames)
                     detected += count
                     label = "정면" if view == "front" else "측면"

@@ -20,6 +20,8 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.middleware.sessions import SessionMiddleware
 
+from psycopg.types.json import Jsonb
+from . import fashion
 from .walking import BODY_CONNECTIONS, run_job
 from .database import credential_hash, initialize
 
@@ -46,10 +48,13 @@ async def walking_worker(stop, wake):
         try:
             purge_walking_videos()
             job = db.execute("""
-                SELECT id, recording_id FROM analyses WHERE type='walking' AND status='queued'
+                SELECT * FROM analyses WHERE status='queued'
                 ORDER BY requested_at LIMIT 1
             """).fetchone()
             if job:
+                if job["type"] == "fashion":
+                    await run_fashion(job)
+                    continue
                 await asyncio.to_thread(run_job, job["id"], job["recording_id"])
                 continue
         except Exception:
@@ -66,7 +71,7 @@ async def lifespan(app):
     global db
     with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True, row_factory=dict_row) as db:
         initialize(db)
-        db.execute("UPDATE analyses SET status='queued' WHERE type='walking' AND status='processing'")
+        db.execute("UPDATE analyses SET status='queued' WHERE status='processing'")
         stop = asyncio.Event()
         app.state.walking_wake = asyncio.Event()
         worker = asyncio.create_task(walking_worker(stop, app.state.walking_wake))
@@ -404,27 +409,87 @@ def image_owner(iid, request):
     return row["experience_id"]
 
 
-@app.post("/fashion-images/{image_id}/quality-check", tags=["AI 연동 예정"])
+@app.get("/fashion-styles/connection")
+async def fashion_connection(request: Request):
+    user(request)
+    return {"configured": bool(fashion.key())}
+
+
+def outfit(iid):
+    return db.execute("""SELECT content_type, lo_get(split_part(storage_key, ':', 2)::oid) AS data
+                      FROM media_files WHERE id=%s AND kind='image'""", (iid,)).fetchone()
+
+
+@app.post("/fashion-images/{image_id}/quality-check")
 async def quality(image_id: str, request: Request):
     image_owner(image_id, request)
-    ai_pending()
+    photo = outfit(image_id)
+    answer = await fashion.evaluate(photo["data"], photo["content_type"],
+                                    "착장의 색과 실루엣을 평가할 수 있을 만큼 선명하고 옷이 보이면 passed=true. 이유는 한국어로.", fashion.Quality)
+    db.execute("UPDATE media_files SET quality_status=%s, quality_reason=%s WHERE id=%s",
+               ("passed" if answer.passed else "rejected", answer.message, image_id))
+    return answer
 
 
-@app.post("/experiences/{experience_id}/fashion-analyses", tags=["AI 연동 예정"])
+@app.post("/experiences/{experience_id}/fashion-analyses")
 async def request_fashion(experience_id: str, body: FashionRequest, request: Request):
     access(request, experience_id)
     if image_owner(body.image_id, request) != experience_id:
         raise HTTPException(404)
-    if not db.execute("SELECT 1 FROM fashion_styles WHERE id=%s AND is_active", (body.preferred_style_id,)).fetchone():
-        raise HTTPException(404, "선호 스타일을 찾을 수 없습니다.")
-    ai_pending()
+    style = db.execute("SELECT name FROM fashion_styles WHERE id=%s AND is_active", (body.preferred_style_id,)).fetchone()
+    if not style:
+        raise HTTPException(404)
+    if not fashion.key():
+        raise HTTPException(503, "API 연결 필요")
+    with db.transaction():
+        access(request, experience_id, lock=True)
+        existing = db.execute("""SELECT id AS analysis_id,status FROM analyses WHERE image_id=%s AND style_id=%s
+                             AND status IN ('queued','processing','completed') LIMIT 1""",
+                             (body.image_id, body.preferred_style_id)).fetchone()
+        if existing:
+            return existing
+        aid = token(18)
+        db.execute("""INSERT INTO analyses (id,experience_id,image_id,style_id,type,status)
+                   VALUES (%s,%s,%s,%s,'fashion','queued')""", (aid,experience_id,body.image_id,body.preferred_style_id))
+    app.state.walking_wake.set()
+    return {"analysis_id": aid, "status": "queued"}
 
 
-@app.get("/fashion-analyses/{analysis_id}", tags=["AI 연동 예정"])
-@app.get("/fashion-analyses/{analysis_id}/results", tags=["AI 연동 예정"])
-async def analysis_pending(analysis_id: str, request: Request):
-    user(request)
-    ai_pending()
+async def run_fashion(job):
+    aid = job["id"]
+    db.execute("UPDATE analyses SET status='processing' WHERE id=%s", (aid,))
+    try:
+        photo = outfit(job["image_id"])
+        style = db.execute("SELECT name FROM fashion_styles WHERE id=%s",(job["style_id"],)).fetchone()
+        result = await fashion.evaluate(photo["data"],photo["content_type"],
+            f"착장의 색상·배색·실루엣과 {style['name']} 스타일의 어울림을 한국어로 요약하고 구체적인 코디를 제안하세요. 옷만 평가하세요.",fashion.Evaluation)
+        db.execute("UPDATE analyses SET status='completed', completed_at=now(),summary=%s,result=%s WHERE id=%s",
+                   (result.summary,Jsonb(result.model_dump()),aid))
+    except Exception as exc:
+        code = "gemini_unavailable" if isinstance(exc, HTTPException) else "fashion_failed"
+        db.execute("UPDATE analyses SET status='failed', completed_at=now(),error_code=%s WHERE id=%s",(code,aid))
+
+
+def fashion_row(aid, request):
+    row = db.execute("SELECT * FROM analyses WHERE id=%s AND type='fashion'", (aid,)).fetchone()
+    if not row:
+        raise HTTPException(404)
+    access(request, row["experience_id"])
+    return row
+
+
+@app.get("/fashion-analyses/{analysis_id}")
+async def fashion_status(analysis_id: str, request: Request):
+    row = fashion_row(analysis_id, request)
+    return {"analysis_id": analysis_id, "status": row["status"], "error_code": row["error_code"]}
+
+
+@app.get("/fashion-analyses/{analysis_id}/results")
+async def fashion_results(analysis_id: str, request: Request):
+    row = fashion_row(analysis_id, request)
+    if row["status"] != "completed":
+        raise HTTPException(409, "평가 결과가 아직 없습니다.")
+    return row["result"]
 
 
 def walking_owner(aid, request):
@@ -503,13 +568,14 @@ async def timeline(analysis_id: str, request: Request, camera_view: Literal["fro
     walking_owner(analysis_id, request)
     if (start_ms or 0) < 0 or (end_ms is not None and end_ms < (start_ms or 0)):
         raise HTTPException(422, "조회 시간 범위를 확인해 주세요.")
-    row = db.execute("SELECT frames FROM analysis_timelines WHERE analysis_id=%s AND camera_view=%s",
+    row = db.execute("SELECT frames, series FROM analysis_timelines WHERE analysis_id=%s AND camera_view=%s",
                      (analysis_id, camera_view)).fetchone()
     if not row:
         raise HTTPException(404)
     frames = [f for f in row["frames"] if f["time_ms"] >= (start_ms or 0)
               and (end_ms is None or f["time_ms"] <= end_ms)]
-    return {"frames": frames, "connections": [(str(a), str(b)) for a, b in BODY_CONNECTIONS]}
+    series = [s for s in row["series"] or [] if s["time_ms"] >= (start_ms or 0) and (end_ms is None or s["time_ms"] <= end_ms)]
+    return {"frames": frames, "series": series, "connections": [(str(a), str(b)) for a, b in BODY_CONNECTIONS]}
 
 
 events = {"front": {"camera_status_request","recording_start","recording_stop","recording_cancel"},

@@ -57,6 +57,7 @@ interface Point {
 
 export interface Timeline {
   frames: { time_ms: number; joints: Record<string, Point> }[];
+  series?: ({ time_ms: number } & Partial<Record<"left_knee_deg" | "right_knee_deg" | "trunk_deg" | "step_interval_ms" | "step_length_ratio", number>>)[];
   connections?: [string, string][];
 }
 
@@ -178,6 +179,7 @@ export const api = {
     if (to !== undefined) query.set('end_ms', String(to));
     return getTimed<Timeline>(`${walking(value)}/timeline?${query}`, options);
   },
+  fashionConnection: () => getTimed<{ configured: boolean }>('/fashion-styles/connection'),
   styles: () => getTimed<Style[] | { styles: Style[] }>('/fashion-styles').then(
     (data) => Array.isArray(data) ? data : data.styles,
   ),
@@ -186,10 +188,10 @@ export const api = {
     { timeoutMs: 30000, ...options },
   ),
   quality: (value: Id, options?: RequestDeadline) => timed(
-    (signal) => post<{ passed: boolean; message?: string }>(`/fashion-images/${id(value)}/quality-check`, undefined, signal), options,
+    (signal) => post<{ passed: boolean; message?: string }>(`/fashion-images/${id(value)}/quality-check`, undefined, signal), { timeoutMs: 55000, ...options },
   ),
   analyseFashion: (value: Id, image: Id, style: Id, options?: RequestDeadline) => timed(
-    (signal) => post<Analysis>(`${experience(value)}/fashion-analyses`, { image_id: image, preferred_style_id: style }, signal), options,
+    (signal) => post<Analysis>(`${experience(value)}/fashion-analyses`, { image_id: image, preferred_style_id: style }, signal), { timeoutMs: 55000, ...options },
   ),
   fashionStatus: (value: Id, options?: RequestDeadline) => getTimed<Analysis>(fashion(value), options),
   fashionResult: (value: Id, options?: RequestDeadline) => getTimed<Feedback>(`${fashion(value)}/results`, options),
@@ -219,6 +221,7 @@ export async function waitForAnalysis(
     signal?.throwIfAborted();
     if (current.status === 'completed' || current.status === 'succeeded') return;
     if (current.status === 'failed' || current.status === 'cancelled') {
+      if (current.error_code === 'gemini_unavailable') throw new ApiError(503, 'API 연결 필요');
       const messages: Record<string, string> = {
         no_body_detected: '신체 관절을 찾지 못했어요. 어깨부터 발까지 보이도록 다시 촬영해 주세요.',
         video_too_long: '3분 이내로 다시 촬영해 주세요.',
