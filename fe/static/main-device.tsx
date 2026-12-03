@@ -5,7 +5,7 @@ import { createAnalysisTask } from './analysis.ts';
 import { takePhoto, useCamera } from './camera.ts';
 import { FramingGuide, useFraming } from './camera-setup.tsx';
 import { record, SideRecording } from './recording.ts';
-import { Button, Buttons, Code, Detail, Layout, Link, LivePreview, Notice, Select } from './layout.tsx';
+import { Button, Buttons, Caption, Code, Detail, Layout, Link, LivePreview, Notice, Select } from './layout.tsx';
 import { Results } from './results.tsx';
 import { useAction, useDeviceSocket } from './session.ts';
 
@@ -353,7 +353,7 @@ export function MainDevice({ onBack, onLogin }: { onBack: () => void; onLogin: (
 
   if (screen === 'login') return <Layout role={mainRole} step={0} phase="로그인" title="Google 계정으로 시작해요"
     subtitle="로그인이 끝나면 이 기기에서 체험을 시작하고 연결 코드를 발급해요."
-    panel="메인 기기 로그인" tone="pink" art="devices" tag="메인 기기 · 계정 확인">
+    panel="메인 기기 로그인" tone="pink" art="devices" tag="메인 기기 · 세션 관리">
     <Detail><strong>Google 계정</strong><small>체험 결과를 저장하려면 Google 계정으로 시작해요.</small></Detail>
     <Buttons>
       {!action.busy && <Link href={api.login} onClick={onLogin}>Google로 계속하기</Link>}
@@ -364,10 +364,11 @@ export function MainDevice({ onBack, onLogin }: { onBack: () => void; onLogin: (
 
   if (screen === 'pair') return <Layout role={mainRole} step={0} phase="기기 연결" title={copied ? '연결 코드를 복사했어요' : '다른 기기를 연결해 주세요'}
     subtitle="서브 기기에서 Walkers 첫 화면을 열고 아래 코드를 입력해 주세요."
-    panel="연결 코드" tone="sage" art="devices" tag="메인 화면 · 기기 연결">
+    panel="연결 코드" tone="sage" art="devices" tag="정면 + 측면 · 기기 2대">
     <Code aria-label={`연결 코드 ${experience?.pairing_code}`} aria-live="polite">
       {Array.from(experience?.pairing_code ?? '', (char, index) => <span key={index}>{char}</span>)}
     </Code>
+    <Caption>영문·숫자 6자리</Caption>
     <Detail>
       <strong>{devices.some((device) => device.camera_view === 'side' && device.status !== 'disconnected') || peerReady ? '서브 기기가 연결됐어요' : '서브 기기 연결 대기 중'}</strong>
       <small>두 기기로 정면과 측면 영상을 촬영해요.</small>
