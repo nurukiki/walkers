@@ -29,6 +29,7 @@ def measure(frames, aspect, view):
                     gap = (p[29][0]-p[30][0])/length
                     if window and t-window[-1][0] > 350:
                         window.clear()
+                        peaks.clear()
                     window.append((t,gap))
                     window = window[-3:]
                     if len(window)==3:

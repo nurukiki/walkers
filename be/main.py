@@ -29,9 +29,22 @@ root = Path(__file__).resolve().parent
 token = secrets.token_urlsafe
 db: psycopg.Connection
 
-def purge_walking_videos(eid=None):
+def purge_expired_media(eid=None):
     # Only new temporary uploads are eligible. Older stored recordings retain their lifecycle.
     with db.transaction():
+        # Keep the image row for the analysis foreign key, but remove the original bytes.
+        photos = db.execute("""
+            SELECT m.id, split_part(m.storage_key, ':', 2)::oid AS oid
+            FROM media_files m JOIN experiences e ON m.experience_id=e.id
+            WHERE m.kind='image' AND starts_with(m.storage_key, 'pglo:')
+              AND (e.status='ended' OR e.expires_at <= now())
+              AND (%s::text IS NULL OR e.id=%s)
+            FOR UPDATE OF m
+        """, (eid, eid)).fetchall()
+        for photo in photos:
+            db.execute("SELECT lo_unlink(%s::oid)", (photo["oid"],))
+            db.execute("UPDATE media_files SET storage_key='purged:' || id, size_bytes=0 WHERE id=%s",
+                       (photo["id"],))
         files = db.execute("""
             DELETE FROM media_files m USING experiences e
             WHERE m.experience_id=e.id AND starts_with(m.storage_key, 'temp-pglo:')
@@ -46,7 +59,7 @@ def purge_walking_videos(eid=None):
 async def walking_worker(stop, wake):
     while not stop.is_set():
         try:
-            purge_walking_videos()
+            purge_expired_media()
             job = db.execute("""
                 SELECT * FROM analyses WHERE status='queued'
                 ORDER BY requested_at LIMIT 1
@@ -273,7 +286,7 @@ async def end(experience_id: str, request: Request):
             UPDATE devices SET status='disconnected', token_hash=NULL, disconnected_at=now()
             WHERE experience_id=%s AND status='connected'
         """, (experience_id,))
-    purge_walking_videos(experience_id)
+    purge_expired_media(experience_id)
     await notify(experience_id, None, {"type":"experience_ended"})
     await close_peers(experience_id, None)
 
@@ -417,13 +430,15 @@ async def fashion_connection(request: Request):
 
 def outfit(iid):
     return db.execute("""SELECT content_type, lo_get(split_part(storage_key, ':', 2)::oid) AS data
-                      FROM media_files WHERE id=%s AND kind='image'""", (iid,)).fetchone()
+                      FROM media_files WHERE id=%s AND kind='image' AND starts_with(storage_key, 'pglo:')""", (iid,)).fetchone()
 
 
 @app.post("/fashion-images/{image_id}/quality-check")
 async def quality(image_id: str, request: Request):
     image_owner(image_id, request)
     photo = outfit(image_id)
+    if not photo:
+        raise HTTPException(404, "착장 사진이 만료되었습니다.")
     answer = await fashion.evaluate(photo["data"], photo["content_type"],
                                     "착장의 색과 실루엣을 평가할 수 있을 만큼 선명하고 옷이 보이면 passed=true. 이유는 한국어로.", fashion.Quality)
     db.execute("UPDATE media_files SET quality_status=%s, quality_reason=%s WHERE id=%s",
@@ -460,6 +475,9 @@ async def run_fashion(job):
     db.execute("UPDATE analyses SET status='processing' WHERE id=%s", (aid,))
     try:
         photo = outfit(job["image_id"])
+        if not photo:
+            db.execute("UPDATE analyses SET status='cancelled', completed_at=now() WHERE id=%s", (aid,))
+            return
         style = db.execute("SELECT name FROM fashion_styles WHERE id=%s",(job["style_id"],)).fetchone()
         result = await fashion.evaluate(photo["data"],photo["content_type"],
             f"착장의 색상·배색·실루엣과 {style['name']} 스타일의 어울림을 한국어로 요약하고 구체적인 코디를 제안하세요. 옷만 평가하세요.",fashion.Evaluation)
