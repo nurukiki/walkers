@@ -1,71 +1,126 @@
 import { Global, css } from '@emotion/react';
 import styled from '@emotion/styled';
 import { useEffect, useRef } from 'react';
-import type { ReactNode, RefObject } from 'react';
+import type { InputHTMLAttributes, ReactNode, RefObject } from 'react';
+import brand from './assets/brand-walkers.svg';
+import expand from './assets/expand.svg';
+import mediaFront from './assets/media-front.svg';
+import mediaOutfit from './assets/media-outfit.svg';
+import mediaPair from './assets/media-pair.svg';
+import mediaPose from './assets/media-pose.svg';
+import mediaSide from './assets/media-side.svg';
 
 export type Tone = 'pink' | 'sage' | 'stone';
 export type Art = 'intro' | 'devices' | 'standing' | 'walking' | 'motion' | 'outfit';
-const colors = { pink: '#ffc6c7', sage: '#dbe6d7', stone: '#eeede8' };
 
-const base = css`
+/** Figma ‘컬러 참조’ 토큰 */
+export const color = {
+  paper: '#fffbfb',
+  pink: '#ffc8c8',
+  fog: '#f8f4f5',
+  line: '#e9dfe2',
+  ink: '#1e1a1c',
+  muted: '#6e6468',
+  red: '#d95f6b',
+  video: '#161418',
+  walking: '#0d9488',
+  fashion: '#7c3aed',
+  warning: '#f59e0b',
+  trail: '#575952',
+  separator: '#858780',
+  white: '#fff',
+};
+const stageTone: Record<Tone, string> = { pink: color.pink, sage: color.fog, stone: color.fog };
+const media: Record<Art, string> = {
+  intro: mediaPair, devices: mediaPair, standing: mediaFront, walking: mediaSide, motion: mediaPose, outfit: mediaOutfit,
+};
+export const narrow = '@media (max-width: 959px)';
+
+export const base = css`
   :root {
-    font-family: "Pretendard", "Apple SD Gothic Neo", "Noto Sans KR", system-ui, sans-serif;
-    color: #22251f;
-    background: #faf9f6;
-    line-height: 1.5;
+    font-family: "Inter", "Pretendard", "Apple SD Gothic Neo", "Noto Sans KR", system-ui, sans-serif;
+    color: ${color.ink};
+    background: ${color.paper};
+    line-height: 1.4;
     font-synthesis: none;
   }
   * { box-sizing: border-box; }
-  body { margin: 0; min-width: 280px; }
+  body { margin: 0; min-width: 280px; background: ${color.paper}; }
   button, input, select { font: inherit; }
   button, a, select { -webkit-tap-highlight-color: transparent; }
-  :focus-visible { outline: 3px solid #9d3152; outline-offset: 3px; }
+  :focus-visible { outline: 2px solid ${color.ink}; outline-offset: 2px; }
 `;
 
-const Header = styled.header`
-  background: #22251f;
-  color: #f9f8f4;
-`;
-const HeaderInner = styled.div`
+const Bar = styled.header`
   max-width: 1440px;
-  min-height: 72px;
+  height: 78px;
   margin: auto;
-  padding: 0 clamp(20px, 4.4vw, 64px);
+  padding: 0 64px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  strong { font: 400 clamp(26px, 3vw, 38px)/1 "Helvetica Neue", sans-serif; letter-spacing: -.06em; }
-  span { font-size: .8rem; font-weight: 700; }
-  @media (max-width: 620px) { min-height: 54px; }
+  > span { color: ${color.muted}; font-size: 17px; font-weight: 500; white-space: nowrap; }
+  ${narrow} { height: 60px; padding: 0 20px; > span { font-size: 15px; } }
 `;
-const Main = styled.main`
+export function Brand({ height = 30 }: { height?: number }) {
+  return <img src={brand} alt="Walkers" width={126} height={30} style={{ display: 'block', width: height * 4.2, height }} />;
+}
+export function BrandBar({ role }: { role?: string }) {
+  return <Bar><Brand />{role && <span>{role}</span>}</Bar>;
+}
+
+export const Page = styled.main`
   max-width: 1440px;
   margin: auto;
-  padding: clamp(20px, 2.4vw, 40px) clamp(20px, 4.4vw, 64px) 64px;
-  h1 { margin: 0 0 4px; font-size: clamp(1.75rem, 3vw, 2.75rem); line-height: 1.2; letter-spacing: -.045em; word-break: keep-all; }
-  > p { margin: 0 0 clamp(18px, 2vw, 30px); color: #535951; word-break: keep-all; }
+  padding: 34px 64px 64px;
+  display: flex;
+  flex-direction: column;
+  gap: 26px;
+  ${narrow} { padding: 20px 20px 48px; gap: 20px; }
 `;
 const Trail = styled.div`
   display: flex;
   justify-content: space-between;
-  align-items: baseline;
+  align-items: center;
   gap: 12px;
-  margin-bottom: 16px;
-  font-size: .82rem;
-  font-weight: 700;
-  color: #535951;
-  ol { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; list-style: none; margin: 0; padding: 0; }
-  li:not(:first-of-type)::before { content: "›"; margin-right: 10px; color: #737970; }
-  li[aria-current] { color: #a0244d; }
-  @media (max-width: 620px) { margin-bottom: 12px; font-size: .73rem; > span { display: none; } }
+  font-size: 17px;
+  ol { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; list-style: none; margin: 0; padding: 0; color: ${color.trail}; }
+  li:not(:first-of-type)::before { content: "›"; margin-right: 12px; color: ${color.separator}; }
+  li[aria-current] { color: ${color.red}; font-weight: 700; }
+  > span { color: ${color.muted}; font-weight: 600; white-space: nowrap; }
+  ${narrow} { font-size: 14px; ol { gap: 4px 8px; } li:not(:first-of-type)::before { margin-right: 8px; } > span { display: none; } }
+`;
+export function Steps({ step, phase }: { step: number; phase?: string }) {
+  return <Trail>
+    <nav aria-label="체험 단계">
+      <ol>{['기기 연결', '카메라 설정', '워킹 촬영', '결과 확인'].map((label, index) =>
+        <li key={label} aria-current={step === index ? 'step' : undefined}>{label}</li>)}</ol>
+    </nav>
+    {phase && <span>{phase}</span>}
+  </Trail>;
+}
+export const Heading = styled.div`
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  h1 { margin: 0; font-size: 43px; font-weight: 700; line-height: 1.4; letter-spacing: -.02em; word-break: keep-all; }
+  h1:focus { outline: none; }
+  p { margin: 0; color: ${color.muted}; font-size: 21px; word-break: keep-all; }
+  ${narrow} { h1 { font-size: 30px; } p { font-size: 17px; } }
 `;
 const Grid = styled.div`
   display: grid;
-  grid-template-columns: minmax(0, 1.19fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 660fr) minmax(0, 582fr);
   align-items: start;
-  gap: clamp(20px, 3.6vw, 54px);
-  @media (max-width: 760px) { grid-template-columns: minmax(0, 1fr); }
+  gap: 54px;
+  ${narrow} { grid-template-columns: minmax(0, 1fr); gap: 20px; }
+`;
+const Visual = styled.div`
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
 `;
 
 const StageBox = styled.div<{ tone: Tone }>`
@@ -73,176 +128,202 @@ const StageBox = styled.div<{ tone: Tone }>`
   isolation: isolate;
   display: grid;
   place-items: center;
-  background: ${({ tone }) => colors[tone]};
-  border-radius: 10px;
+  background: ${({ tone }) => stageTone[tone]};
+  border-radius: 12px;
   overflow: hidden;
-  aspect-ratio: 4 / 3;
-  > svg, > img, > video, > canvas { grid-area: 1 / 1; display: block; }
-  > svg, > img, > video { width: 100%; height: 100%; object-fit: contain; }
-  > canvas { width: 100%; height: 100%; pointer-events: none; }
-  > video { background: #22251f; }
-  @media (max-width: 620px) { aspect-ratio: 16 / 10; }
+  aspect-ratio: 660 / 506;
+  > img { grid-area: 1 / 1; display: block; width: 93.9%; height: auto; margin-top: 8.7%; }
+  > video, > canvas { grid-area: 1 / 1; display: block; width: 100%; height: 100%; }
+  > video { object-fit: contain; background: ${color.video}; }
+  > canvas { pointer-events: none; }
 `;
 const Tag = styled.span`
   position: absolute;
   z-index: 1;
-  top: clamp(8px, 1.5vw, 18px);
-  left: clamp(8px, 1.5vw, 18px);
-  border-radius: 4px;
-  padding: 4px 10px;
-  background: #faf9f4;
-  color: #2c3029;
-  font-size: .75rem;
-  font-weight: 750;
+  top: 12px;
+  left: 20px;
+  border-radius: 6px;
+  padding: 7px 13px;
+  background: ${color.white};
+  color: ${color.ink};
+  font-size: 15px;
+  font-weight: 600;
+  white-space: pre;
+  ${narrow} { top: 10px; left: 10px; padding: 5px 10px; font-size: 13px; }
 `;
 const Card = styled.section`
   min-width: 0;
-  border-radius: 10px;
-  padding: clamp(16px, 2vw, 26px);
-  background: #fff;
-  h2 { margin: 0 0 16px; padding-bottom: 12px; border-bottom: 1px solid #dedfd9; font-size: 1.2rem; line-height: 1.3; letter-spacing: -.03em; }
-  p { margin: 0; color: #535951; word-break: keep-all; }
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  border-radius: 12px;
+  padding: 24px 27px;
+  background: ${color.white};
+  h2 { margin: 0; padding-bottom: 16px; border-bottom: 1px solid ${color.line}; font-size: 28px; font-weight: 700; line-height: 1.4; }
+  p { margin: 0; color: ${color.muted}; font-size: 17px; word-break: keep-all; }
   dl { margin: 0; }
-  dt { font-weight: 750; }
-  dd { margin: 2px 0 14px; color: #535951; font-size: .9rem; word-break: keep-all; }
+  dt { font-weight: 600; }
+  dd { margin: 2px 0 14px; color: ${color.muted}; word-break: keep-all; }
   dd:last-child { margin-bottom: 0; }
-  form > label { display: block; font-weight: 700; }
+  form { display: flex; flex-direction: column; gap: 16px; }
+  form > label { display: block; font-size: 17px; font-weight: 600; }
+  ${narrow} { padding: 20px; h2 { font-size: 22px; } }
 `;
 export const Buttons = styled.div`
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 18px;
+  gap: 10px;
 `;
 const buttonCss = css`
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  flex: 1 1 auto;
-  min-height: 44px;
-  padding: 8px 14px;
-  border: 1px solid transparent;
-  border-radius: 5px;
-  background: #22251f;
-  color: #fff;
-  font-size: .9rem;
-  font-weight: 750;
+  flex: 1 1 200px;
+  max-width: 320px;
+  min-height: 54px;
+  padding: 8px 16px;
+  border: 0;
+  border-radius: 8px;
+  background: ${color.ink};
+  color: ${color.white};
+  font-size: 18px;
+  font-weight: 600;
   text-decoration: none;
   text-align: center;
   cursor: pointer;
-  &:hover { background: #373e35; }
-  &[data-secondary] {
-    background: #eeede8;
-    color: #22251f;
-    &:hover { background: #e2e1d9; }
-  }
-  &[aria-pressed="true"] { background: #ffc6c7; color: #22251f; border-color: #8b4b50; }
-  &:disabled { background: #efeee9; color: #666b63; cursor: not-allowed; }
+  &[data-secondary] { background: ${color.fog}; color: ${color.ink}; }
+  &[aria-pressed="true"] { background: ${color.pink}; color: ${color.ink}; }
+  &:disabled { background: ${color.fog}; color: ${color.muted}; cursor: not-allowed; }
+  ${narrow} { max-width: none; font-size: 16px; }
 `;
 export const Button = styled.button(buttonCss);
 export const Link = styled.a(buttonCss);
 export const Detail = styled.div`
-  & + & { margin-top: 14px; }
-  strong { display: block; }
-  small { color: #535951; }
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  strong { display: block; font-size: 20px; font-weight: 600; }
+  small { color: ${color.muted}; font-size: 17px; word-break: keep-all; }
+  label { font-size: 17px; }
+  ul { margin: 0; padding-left: 1.2em; color: ${color.muted}; }
 `;
 export const Notice = styled.div`
-  margin-top: 16px;
-  padding: 10px 12px;
-  border-radius: 5px;
-  background: #f9e7e6;
-  color: #85283d;
-  font-size: .88rem;
+  padding: 12px 14px;
+  border-radius: 8px;
+  background: ${color.pink};
+  color: ${color.ink};
+  font-size: 16px;
+  font-weight: 500;
   overflow-wrap: anywhere;
+  &[role="status"] { background: ${color.fog}; }
 `;
-export const Code = styled.div`
+const chips = css`
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
-  margin: 8px 0 12px;
-  span { display: grid; place-items: center; width: clamp(27px, 6vw, 42px); height: 44px; background: #eeede8; border-radius: 4px; font-size: 1.2rem; font-weight: 800; }
+  gap: 7px;
+  span {
+    display: grid;
+    place-items: center;
+    width: 62px;
+    height: 62px;
+    border-radius: 6px;
+    background: ${color.fog};
+    font-size: 31px;
+    font-weight: 600;
+  }
+  ${narrow} { gap: 6px; span { width: 44px; height: 50px; font-size: 24px; } }
 `;
+export const Code = styled.div(chips);
+export const Caption = styled.small`
+  margin-top: -6px;
+  color: ${color.muted};
+  font-size: 16px;
+  font-weight: 500;
+`;
+
+const CodeBox = styled.div`
+  position: relative;
+  width: fit-content;
+  ${chips}
+  &:focus-within span[data-active] { box-shadow: inset 0 0 0 2px ${color.ink}; }
+  input {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    opacity: 0;
+    cursor: text;
+  }
+`;
+/** 접근 가능한 입력 하나를 여섯 칸으로 표시한다. 붙여넣기는 입력값 정규화로 처리한다. */
+export function CodeInput({ value, length = 6, ...props }: { value: string; length?: number } & Omit<InputHTMLAttributes<HTMLInputElement>, 'value'>) {
+  return <CodeBox>
+    {Array.from({ length }, (_, index) =>
+      <span key={index} aria-hidden="true" data-active={index === Math.min(value.length, length - 1) ? '' : undefined}>{value[index] ?? ''}</span>)}
+    <input value={value} maxLength={length} autoCapitalize="characters" spellCheck={false} autoComplete="off" {...props} />
+  </CodeBox>;
+}
+
 export const Input = styled.input`
-  max-width: 100%;
-  width: 20rem;
-  display: block;
-  border: 1px solid #a6aca2;
-  border-radius: 5px;
-  background: #faf9f6;
+  width: 100%;
+  min-height: 54px;
+  border: 0;
+  border-radius: 8px;
+  background: ${color.fog};
   color: inherit;
-  padding: 9px 12px;
-  margin: 6px 0 12px;
-  letter-spacing: .2em;
-  font-weight: 700;
+  padding: 8px 16px;
+  font-size: 18px;
+  font-weight: 600;
 `;
 export const Select = styled.select`
   width: 100%;
+  min-height: 54px;
   margin-top: 6px;
-  padding: 9px 12px;
-  border: 1px solid #a6aca2;
-  border-radius: 5px;
-  background: #faf9f6;
+  padding: 8px 16px;
+  border: 0;
+  border-radius: 8px;
+  background: ${color.fog};
   color: inherit;
+  font-size: 18px;
+  font-weight: 600;
 `;
 export const Metrics = styled.div`
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 155px), 1fr));
-  gap: 8px;
-  margin-top: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
+  gap: 12px;
 `;
+/** Figma ‘Feedback card’: 첫 카드는 넓은 요약, 선택한 카드는 분홍 면으로 표시한다. */
 export const MetricTile = styled.button`
-  font: inherit;
-  border: 1px solid #d6dcd2;
-  border-radius: 5px;
-  padding: 12px;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 136px;
+  border: 1px solid ${color.fog};
+  border-radius: 8px;
+  padding: 15px 18px;
   color: inherit;
-  background: #f9f9f6;
+  background: ${color.fog};
+  font: inherit;
+  line-height: 1.35;
   text-align: left;
   overflow-wrap: anywhere;
-  &:first-of-type { grid-column: 1 / -1; }
+  &::after {
+    content: "";
+    position: absolute;
+    top: 17px;
+    right: 18px;
+    width: 17px;
+    height: 17px;
+    background: url(${expand}) center / 17px 17px no-repeat;
+  }
+  &:first-of-type { grid-column: 1 / -1; strong { font-size: 29px; } }
   &:not(:disabled) { cursor: pointer; }
-  &[aria-pressed="true"] { background: #dbe6d7; border-color: #6f7e69; }
-  strong, small { display: block; }
-  span { font-size: .93rem; }
+  &[aria-pressed="true"] { background: ${color.pink}; border-color: ${color.pink}; }
+  small { padding-right: 24px; color: ${color.muted}; font-size: 15px; font-weight: 600; }
+  strong { font-size: 22px; font-weight: 700; }
+  span { color: ${color.muted}; font-size: 15px; }
 `;
-
-function Illustration({ kind }: { kind: Art }) {
-  const frame = ['standing', 'walking', 'motion', 'outfit'].includes(kind);
-  const walker = ['intro', 'walking', 'motion'].includes(kind);
-  return (
-    <svg viewBox="0 0 640 480" aria-hidden="true">
-      {frame && <g fill="none" stroke="#667c66" strokeWidth="2.5">
-        <path d="M62 142v-32h32m452 0h32v32M62 398v32h32m452 0h32v-32" />
-        <path d="M100 397h440" opacity=".36" />
-      </g>}
-      {kind === 'intro' && <g fill="none" stroke="#b86c74" opacity=".6" strokeWidth="2">
-        <path d="M-15 455C218 415 257 159 660 106M-15 474C229 432 267 173 660 126M-15 493C238 450 280 188 660 147" />
-        <circle cx="320" cy="254" r="146" strokeDasharray="6 8" />
-      </g>}
-      {walker && <g fill="#414d44" stroke="#414d44" strokeLinecap="round" strokeLinejoin="round">
-        <circle cx="318" cy="162" r="23" />
-        <path d="M316 198l-21 81" strokeWidth="34" />
-        <path d="M310 210l-38 38-30 23m68-57 37 29 37-24M298 273l-41 63-40 47m81-110 38 70 45 40" fill="none" strokeWidth="18" />
-        {kind === 'motion' && <path d="M240 271l32-23 38-38 37 33 37-24m-74-9-12 63-41 63-40 47m81-110 38 70 45 40" fill="none" stroke="#ffaeb0" strokeWidth="4" />}
-      </g>}
-      {kind === 'standing' && <g fill="#414d44">
-        <circle cx="320" cy="164" r="23" />
-        <path d="M294 194h52l18 87-14 4-16-57 8 55h-44l8-55-16 57-14-4zm4 97h44l12 98h-22l-12-84-12 84h-22z" />
-      </g>}
-      {kind === 'devices' && <g stroke="#364139" strokeLinejoin="round" strokeLinecap="round" strokeWidth="6">
-        <rect x="152" y="144" width="260" height="169" rx="10" fill="#faf9f6" />
-        <path d="M282 313v30m-43 0h86" fill="none" />
-        {[199, 229, 259, 289].map((x) => <circle key={x} cx={x} cy="227" r="6" fill="#61755e" stroke="none" />)}
-        <rect x="350" y="224" width="101" height="158" rx="12" fill="#ffc6c7" />
-        <path d="M384 242h30m-36 69 16 17 31-36" fill="none" />
-      </g>}
-      {kind === 'outfit' && <g fill="#f7f2e8" stroke="#49564c" strokeWidth="4" strokeLinejoin="round">
-        <path d="M288 131c15 15 49 15 64 0l26 10 29 45-25 21-21-22v86h-82v-86l-21 22-25-21 29-45z" />
-        <path d="M280 286h80l7 103h-35l-12-78-12 78h-35z" fill="#414b4b" />
-      </g>}
-    </svg>
-  );
-}
 
 interface LayoutProps {
   role?: string;
@@ -264,25 +345,18 @@ export function Layout({ role = '공통', step, phase, title, subtitle, panel, t
   useEffect(() => { heading.current?.focus({ preventScroll: true }); }, [title]);
   return <>
     <Global styles={base} />
-    <Header><HeaderInner><strong>Walkers</strong><span>{role}</span></HeaderInner></Header>
-    <Main>
-      <Trail>
-        <nav aria-label="체험 단계">
-          <ol>{['기기 연결', '카메라 설정', '워킹 촬영', '결과 확인'].map((label, index) =>
-            <li key={label} aria-current={step === index ? 'step' : undefined}>{label}</li>)}</ol>
-        </nav>
-        <span>{phase}</span>
-      </Trail>
-      <h1 ref={heading} tabIndex={-1}>{title}</h1>
-      <p>{subtitle}</p>
+    <BrandBar role={role} />
+    <Page>
+      <Steps step={step} phase={phase} />
+      <Heading><h1 ref={heading} tabIndex={-1}>{title}</h1><p>{subtitle}</p></Heading>
       <Grid>
-        <div>
-          <StageBox tone={tone}><Tag>{tag}</Tag>{stage || <Illustration kind={art} />}</StageBox>
+        <Visual>
+          <StageBox tone={tone}><Tag>{tag}</Tag>{stage || <img src={media[art]} alt="" width={620} height={440} />}</StageBox>
           {beneath}
-        </div>
+        </Visual>
         <Card aria-label={panel}><h2>{panel}</h2>{children}</Card>
       </Grid>
-    </Main>
+    </Page>
   </>;
 }
 
