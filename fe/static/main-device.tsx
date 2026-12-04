@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { api, ApiError } from './api.ts';
 import type { Device, DeviceEvent, Experience, Feedback, Id, Style } from './api.ts';
 import { createAnalysisTask } from './analysis.ts';
@@ -22,6 +22,8 @@ interface Cancelled {
   id: Id;
   closing?: Promise<boolean>;
 }
+import { scheduleWalkingStart } from './walking-countdown.ts';
+
 const mainRole = '메인 · 정면';
 
 export function MainDevice({ onBack, onLogin }: { onBack: () => void; onLogin: () => void }) {
@@ -30,6 +32,7 @@ export function MainDevice({ onBack, onLogin }: { onBack: () => void; onLogin: (
   const [devices, setDevices] = useState<Device[]>([]);
   const [peerReady, setSideReady] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [walkingCountdown, setWalkingCountdown] = useState<number>();
   const [starting, setStarting] = useState(false);
   const [canCancelStart, setCanCancelStart] = useState(false);
   const [recordingStart, setRecordingStart] = useState(0);
@@ -156,6 +159,25 @@ export function MainDevice({ onBack, onLogin }: { onBack: () => void; onLogin: (
     const timer = setInterval(() => setElapsed(Math.floor((Date.now() - recordingStart) / 1000)), 300);
     return () => clearInterval(timer);
   }, [recordingStart, screen]);
+
+  const autoReady = screen === 'camera' && framing.confirmed && peerReady && socketReady &&
+    !starting && !action.busy && !action.error;
+  const beginWalking = useEffectEvent(() => {
+    if (autoReady) void action.run(startRecording);
+  });
+  useEffect(() => {
+    setWalkingCountdown(undefined);
+    if (autoReady) return scheduleWalkingStart(setWalkingCountdown, beginWalking);
+  }, [autoReady, camera.stream, experienceId]);
+
+  useEffect(() => {
+    if (screen !== 'record' || !globalThis.speechSynthesis || !globalThis.SpeechSynthesisUtterance) return;
+    const cue = new SpeechSynthesisUtterance('워킹을 시작해 주세요.');
+    cue.lang = 'ko-KR';
+    speechSynthesis.cancel();
+    speechSynthesis.speak(cue);
+    return () => speechSynthesis.cancel();
+  }, [screen]);
 
   const error = (message = action.error) => message && <Notice role="alert">{message}</Notice>;
   const linkError = (experience && !socketReady) || devicesError
@@ -406,17 +428,17 @@ export function MainDevice({ onBack, onLogin }: { onBack: () => void; onLogin: (
 
   if (screen === 'camera') return <Layout role={mainRole} step={1} phase="카메라 설정"
     title={starting ? '두 기기의 녹화 시작을 확인하고 있어요' : !camera.stream ? '정면 카메라를 켜 주세요' : framing.confirmed && peerReady ? '촬영할 준비가 됐어요' : '머리와 발이 모두 보이게 서 주세요'}
-    subtitle="두 기기에서 전신이 잘 보이는 위치를 확인하고 촬영을 시작해요."
+    subtitle="양쪽 카메라에서 전신이 2초 동안 확인되면 3초 뒤 자동으로 촬영해요."
     panel={camera.stream ? '촬영 준비 상태' : '카메라 권한'} tone={framing.confirmed && peerReady ? 'sage' : 'stone'}
     art="standing" tag="메인 카메라 · 정면" stage={preview}>
     <Detail><strong>정면 카메라</strong><small>{camera.stream ? '사용 중' : '카메라 접근 권한을 허용해 주세요.'}</small></Detail>
     <Detail><strong>측면 카메라</strong><small>{peerReady ? '준비 완료' : '서브 기기에서 카메라를 켜고 구도를 확인해 주세요.'}</small></Detail>
+    <div role="status">{autoReady && walkingCountdown !== undefined && <Detail><strong>촬영 시작까지 {walkingCountdown}초</strong></Detail>}</div>
     {camera.stream && !starting && <FramingGuide view="front" {...framing} />}
     {camera.stream && <Detail><label><input type="checkbox" checked={framing.confirmed} disabled /> 정면 전신 구도 자동 확인</label></Detail>}
     <Buttons>
-      {camera.stream
-        ? <Button disabled={!framing.confirmed || !peerReady || !socketReady || action.busy} onClick={() => void action.run(startRecording)}>워킹 촬영 시작</Button>
-        : <Button disabled={action.busy} onClick={() => void action.run(async () => { await camera.open(); })}>카메라 권한 요청</Button>}
+      {camera.stream && action.error && <Button disabled={action.busy} onClick={() => action.setError('')}>자동 촬영 다시 준비</Button>}
+      {!camera.stream && <Button disabled={action.busy} onClick={() => void action.run(async () => { await camera.open(); })}>카메라 권한 요청</Button>}
       {starting && canCancelStart && <Button data-secondary onClick={() => discardCapture('촬영을 취소했어요. 구도를 확인하고 다시 시작해 주세요.')}>촬영 취소</Button>}
       {!starting && <Button data-secondary disabled={action.busy} onClick={() => {
         socket.send({ type: 'camera_closed', camera_view: 'front' });
@@ -429,7 +451,7 @@ export function MainDevice({ onBack, onLogin }: { onBack: () => void; onLogin: (
   </Layout>;
 
   if (screen === 'record') return <Layout role={mainRole} step={2} phase="워킹 촬영" title="워킹을 촬영하고 있어요"
-    subtitle="평소처럼 걸어 주세요. 촬영을 마쳤다면 종료 버튼을 눌러 주세요."
+    subtitle="워킹을 시작해 주세요. 촬영을 마쳤다면 종료 버튼을 눌러 주세요."
     panel="녹화 상태" tone="sage" art="walking" tag={`녹화 · ${Math.floor(elapsed / 60)}:${String(elapsed % 60).padStart(2, '0')}`} stage={preview}>
     <Detail><strong>정면 영상</strong><small>메인 기기에서 촬영하고 있어요.</small></Detail>
     <Detail><strong>측면 영상</strong><small>서브 기기에서 함께 촬영해요.</small></Detail>
