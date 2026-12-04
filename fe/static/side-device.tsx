@@ -79,7 +79,7 @@ export function SideDevice({ pairing, onBack }: { pairing: Pairing; onBack: () =
       if (failedId.current === event.recording_id) failedId.current = undefined;
       if (capture.current?.id === event.recording_id) {
         clearCapture();
-        framing.confirm(false);
+
         send({ type: 'camera_closed', camera_view: 'side' });
         action.setError('메인 기기에서 촬영을 취소했어요. 구도를 맞춘 뒤 다시 준비해 주세요.');
         setState('camera');
@@ -105,7 +105,7 @@ export function SideDevice({ pairing, onBack }: { pairing: Pairing; onBack: () =
   function failRecording(id: Id, reason: unknown) {
     clearCapture();
     failedId.current = id;
-    framing.confirm(false);
+
     setState('camera');
     action.setError(reason instanceof Error ? reason.message : '측면 영상 녹화에 실패했어요. 다시 촬영해 주세요.');
     send({ type: 'recording_failed', recording_id: id, camera_view: 'side' });
@@ -184,7 +184,7 @@ export function SideDevice({ pairing, onBack }: { pairing: Pairing; onBack: () =
     {ready && <Detail><strong>측면 · 준비 완료</strong><small>메인 기기가 시작하면 함께 촬영해요.</small></Detail>}
     {camera.stream && state === 'camera' && <>
       <FramingGuide view="side" {...framing} />
-      <Detail><label><input type="checkbox" checked={framing.confirmed} disabled={!framing.canConfirm} onChange={(event) => framing.confirm(event.target.checked)} /> 측면 화면에서 머리와 발이 모두 보여요.</label></Detail>
+      <Detail><label><input type="checkbox" checked={framing.confirmed} disabled /> 측면 전신 구도 자동 확인</label></Detail>
     </>}
     <Buttons>
       {state === 'camera' && !camera.stream && <Button disabled={action.busy} onClick={() => void action.run(async () => {

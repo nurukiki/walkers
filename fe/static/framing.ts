@@ -8,8 +8,8 @@ interface Landmark {
 
 export type Framing = 'loading' | 'not-visible' | 'off-center' | 'too-close' | 'too-far' | 'ready' | 'unavailable';
 
-export function canConfirmFraming(status: Framing, previewReady: boolean) {
-  return previewReady && (status === 'ready' || status === 'unavailable');
+export function isFramingReady(status: Framing, previewReady: boolean) {
+  return previewReady && status === 'ready';
 }
 
 export function judgeFraming(poses: Landmark[][], view: View): Framing {
@@ -40,7 +40,7 @@ export function framingAdvice(status: Framing, view: View) {
     case 'off-center': return '화면 중앙으로 이동해 주세요.';
     case 'too-close': return '카메라에서 조금 뒤로 물러나 주세요.';
     case 'too-far': return '카메라에 조금 더 가까이 서 주세요.';
-    case 'ready': return '전신과 거리가 확인됐어요. 화면을 보고 촬영 구도를 확인해 주세요.';
-    case 'unavailable': return `자동 확인을 사용할 수 없어요. ${orientation} 주세요. 머리와 발이 모두 보이는지 미리보기에서 직접 확인해 주세요.`;
+    case 'ready': return '전신과 거리가 확인됐어요. 촬영 구도가 자동으로 확인됐어요.';
+    case 'unavailable': return '자동 확인을 사용할 수 없어요. 구도 확인을 다시 시도해 주세요.';
   }
 }

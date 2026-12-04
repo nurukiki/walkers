@@ -185,7 +185,7 @@ export function MainDevice({ onBack, onLogin }: { onBack: () => void; onLogin: (
     current.media.cancel();
     queueCancel(current.id);
     setSideReady(false);
-    framing.confirm(false);
+
     setCanCancelStart(false);
     setScreen('camera');
     action.setError(message);
@@ -412,7 +412,7 @@ export function MainDevice({ onBack, onLogin }: { onBack: () => void; onLogin: (
     <Detail><strong>정면 카메라</strong><small>{camera.stream ? '사용 중' : '카메라 접근 권한을 허용해 주세요.'}</small></Detail>
     <Detail><strong>측면 카메라</strong><small>{peerReady ? '준비 완료' : '서브 기기에서 카메라를 켜고 구도를 확인해 주세요.'}</small></Detail>
     {camera.stream && !starting && <FramingGuide view="front" {...framing} />}
-    {camera.stream && <Detail><label><input type="checkbox" checked={framing.confirmed} disabled={starting || !framing.canConfirm} onChange={(event) => framing.confirm(event.target.checked)} /> 정면 화면에서 머리와 발이 모두 보여요.</label></Detail>}
+    {camera.stream && <Detail><label><input type="checkbox" checked={framing.confirmed} disabled /> 정면 전신 구도 자동 확인</label></Detail>}
     <Buttons>
       {camera.stream
         ? <Button disabled={!framing.confirmed || !peerReady || !socketReady || action.busy} onClick={() => void action.run(startRecording)}>워킹 촬영 시작</Button>

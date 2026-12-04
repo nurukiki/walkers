@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { canConfirmFraming, judgeFraming } from '../static/framing.ts';
+import { isFramingReady, judgeFraming } from '../static/framing.ts';
 
-test('manual framing confirmation is only available with a live preview and no automatic check', () => {
-  assert.equal(canConfirmFraming('unavailable', true), true);
-  assert.equal(canConfirmFraming('unavailable', false), false);
-  assert.equal(canConfirmFraming('ready', true), true);
-  assert.equal(canConfirmFraming('not-visible', true), false);
-  assert.equal(canConfirmFraming('loading', true), false);
+test('automatic readiness requires a live preview and detected framing', () => {
+  assert.equal(isFramingReady('unavailable', true), false);
+  assert.equal(isFramingReady('unavailable', false), false);
+  assert.equal(isFramingReady('ready', true), true);
+  assert.equal(isFramingReady('not-visible', true), false);
+  assert.equal(isFramingReady('ready', false), false);
+  assert.equal(isFramingReady('loading', true), false);
 });
 
 function pose({ x = 0.5, shoulders = 0.32, heels = 0.85 } = {}) {
