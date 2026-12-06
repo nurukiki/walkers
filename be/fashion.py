@@ -24,7 +24,7 @@ def key():
 async def evaluate(image, mime, prompt, output):
     if not key():
         raise HTTPException(503, "API 연결 필요")
-    model = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+    model = os.getenv("GEMINI_MODEL", "gemini-3.8-flash")
     parts = [{"text": prompt}, {"inlineData": {"mimeType": mime, "data": base64.b64encode(image).decode()}}]
     payload = {"contents": [{"parts": parts}], "generationConfig": {
         "responseMimeType": "application/json", "responseJsonSchema": output.model_json_schema()}}
