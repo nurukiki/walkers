@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { RefObject } from 'react';
 import type { PoseLandmarker } from '@mediapipe/tasks-vision';
 import type { View } from './api.ts';
-import { canConfirmFraming, framingAdvice, judgeFraming } from './framing.ts';
+import { isFramingReady, framingAdvice, judgeFraming } from './framing.ts';
 import type { Framing } from './framing.ts';
 import { Button, Buttons, Detail } from './layout.tsx';
 
@@ -49,11 +49,9 @@ export function useFraming(video: RefObject<HTMLVideoElement | null>, view: View
       input.getVideoTracks().some((track) => track.readyState === 'live' && track.enabled && !track.muted);
     const report = (next: Framing, previewReady: boolean) => {
       status = next;
-      const previous = latest.current;
       publish({
         stream: input, status, previewReady,
-        confirmed: previous?.stream === input && previous.status === next && previous.confirmed &&
-          canConfirmFraming(next, previewReady),
+        confirmed: isFramingReady(next, previewReady),
       });
     };
     report('loading', false);
@@ -109,13 +107,7 @@ export function useFraming(video: RefObject<HTMLVideoElement | null>, view: View
   const visible = stream && reading?.stream === stream ? reading : undefined;
   return {
     status: visible?.status ?? 'loading' as const,
-    canConfirm: !!visible && canConfirmFraming(visible.status, visible.previewReady),
     confirmed: !!visible?.confirmed,
-    confirm: (checked: boolean) => {
-      const current = latest.current;
-      if (current) publish({ ...current, confirmed: checked && current.stream === stream &&
-        canConfirmFraming(current.status, current.previewReady) });
-    },
     checkNow: (expected: MediaStream) => verify.current?.(expected) ?? false,
     retry: () => {
       const current = latest.current;
