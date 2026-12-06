@@ -26,7 +26,7 @@ import { scheduleWalkingStart } from './walking-countdown.ts';
 
 const mainRole = '메인 · 정면';
 
-export function MainDevice({ onBack, onLogin }: { onBack: () => void; onLogin: () => void }) {
+export function MainDevice({ onBack, onLogin, onHistory }: { onHistory: () => void; onBack: () => void; onLogin: () => void }) {
   const [screen, setScreen] = useState<Screen>('login');
   const [experience, setExperience] = useState<Experience>();
   const [devices, setDevices] = useState<Device[]>([]);
@@ -566,7 +566,7 @@ export function MainDevice({ onBack, onLogin }: { onBack: () => void; onLogin: (
     subtitle="이번 체험을 마쳤어요. 두 기기의 촬영과 연결을 종료했어요." panel="체험 완료"
     tone="pink" art="devices" tag="결과 저장 · 기기 연결 해제">
     <Detail><strong>저장 완료</strong><small>체험 결과가 저장됐어요.</small></Detail>
-    <Buttons><Button onClick={onBack}>처음으로</Button><Button data-secondary disabled={action.busy} onClick={() => void action.run(async () => { await api.logout(); onBack(); })}>로그아웃</Button></Buttons>
+    <Buttons><Button onClick={onHistory}>저장한 워킹 결과 보기</Button><Button onClick={onBack}>처음으로</Button><Button data-secondary disabled={action.busy} onClick={() => void action.run(async () => { await api.logout(); onBack(); })}>로그아웃</Button></Buttons>
     {error()}
   </Layout>;
 }

@@ -1,7 +1,7 @@
 import { Global, css, keyframes } from '@emotion/react';
 import styled from '@emotion/styled';
 import editorial from './assets/campaign-editorial.png';
-import { Brand, base, color, narrow } from './layout.tsx';
+import { Brand, Button, base, color, narrow } from './layout.tsx';
 
 /** 편집 사진 한 장(4컷)에서 Figma ‘Campaign’ 심볼과 같은 칸을 잘라 쓴다. */
 type Shot = 'red' | 'ivory' | 'city' | 'blue';
@@ -162,10 +162,10 @@ const Start = styled.button`
 
 const loop: Shot[] = ['red', 'ivory', 'city', 'blue'];
 
-export function Home({ onStart }: { onStart: () => void }) {
+export function Home({ onStart, onHistory }: { onHistory: () => void; onStart: () => void }) {
   return <Root>
     <Global styles={[base, motion]} />
-    <Nav><Brand height={36} /></Nav>
+    <Nav><Brand height={36} /><Button data-secondary style={{marginLeft:"auto"}} onClick={onHistory}>저장한 워킹 결과</Button></Nav>
     <main>
       <Hero>
         <Copy>
