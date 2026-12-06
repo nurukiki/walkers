@@ -71,8 +71,7 @@ export function Results({ walking, fashion, analysisId, busy, error, onBack, onS
     const layer = canvas.current;
     const ctx = layer?.getContext('2d');
     if (!el || !layer || !ctx || !overlay?.frames.length) return;
-    let token = 0;
-    const draw = () => {
+    const draw = (seconds: number) => {
       const w = layer.clientWidth, h = layer.clientHeight;
       const ratio = window.devicePixelRatio || 1;
       if (layer.width !== Math.round(w * ratio) || layer.height !== Math.round(h * ratio)) {
@@ -81,33 +80,66 @@ export function Results({ walking, fashion, analysisId, busy, error, onBack, onS
       }
       ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
       ctx.clearRect(0, 0, w, h);
-      const frame = closestFrame(overlay.frames, el.currentTime * 1000);
-      if (frame && Math.abs(frame.time_ms - el.currentTime * 1000) <= 250 && el.videoWidth && el.videoHeight) {
+      const frame = closestFrame(overlay.frames, seconds * 1000);
+      if (frame && Math.abs(frame.time_ms - seconds * 1000) <= 250 && el.videoWidth && el.videoHeight) {
         const scale = Math.min(w / el.videoWidth, h / el.videoHeight);
         const vw = el.videoWidth * scale, vh = el.videoHeight * scale;
         const toX = (x: number) => (w - vw) / 2 + x * vw;
         const toY = (y: number) => (h - vh) / 2 + y * vh;
-        ctx.strokeStyle = '#fda8ae';
-        ctx.lineWidth = 2.5;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
         for (const [from, to] of overlay.connections ?? []) {
           const a = frame.joints[from], b = frame.joints[to];
           if (!a || !b) continue;
-          ctx.beginPath();
           ctx.moveTo(toX(a.x), toY(a.y));
           ctx.lineTo(toX(b.x), toY(b.y));
-          ctx.stroke();
         }
-        ctx.fillStyle = '#fbd7bc';
+        ctx.strokeStyle = '#252026';
+        ctx.lineWidth = 5;
+        ctx.stroke();
+        ctx.strokeStyle = '#fda8ae';
+        ctx.lineWidth = 2.5;
+        ctx.stroke();
+        ctx.fillStyle = '#fff4db';
+        ctx.strokeStyle = '#252026';
+        ctx.lineWidth = 1.5;
         for (const point of Object.values(frame.joints)) {
           ctx.beginPath();
           ctx.arc(toX(point.x), toY(point.y), 3, 0, Math.PI * 2);
           ctx.fill();
+          ctx.stroke();
         }
       }
-      token = requestAnimationFrame(draw);
     };
-    draw();
-    return () => cancelAnimationFrame(token);
+    const redraw = () => draw(el.currentTime);
+    let cancelFrame = () => {};
+    const schedule = () => {
+      cancelFrame();
+      if (el.paused || el.ended) return;
+      if (typeof el.requestVideoFrameCallback === 'function') {
+        const id = el.requestVideoFrameCallback((_, frame) => {
+          draw(frame.mediaTime);
+          schedule();
+        });
+        cancelFrame = () => el.cancelVideoFrameCallback(id);
+      } else {
+        const id = requestAnimationFrame(() => { redraw(); schedule(); });
+        cancelFrame = () => cancelAnimationFrame(id);
+      }
+    };
+    const resize = new ResizeObserver(redraw);
+    resize.observe(layer);
+    const events = ['loadeddata', 'seeked', 'pause', 'ended'];
+    events.forEach(event => el.addEventListener(event, redraw));
+    el.addEventListener('playing', schedule);
+    redraw();
+    schedule();
+    return () => {
+      cancelFrame();
+      resize.disconnect();
+      events.forEach(event => el.removeEventListener(event, redraw));
+      el.removeEventListener('playing', schedule);
+    };
   }, [tab, url, overlay]);
 
   function changeView(view: View) {
