@@ -152,6 +152,21 @@ def user(request):
 async def me(request: Request):
     return {"id": user(request)}
 
+@app.get("/user/me/walking-results")
+async def saved_walking_results(request: Request):
+    owner = user(request)
+    if side_token(request):
+        raise HTTPException(403)
+    return db.execute("""
+        SELECT a.id AS analysis_id, e.result_saved_at AS saved_at, a.result
+        FROM experiences e JOIN analyses a ON a.experience_id=e.id
+        WHERE e.owner_id=%s AND e.result_saved_at IS NOT NULL
+          AND a.type='walking' AND a.status IN ('completed','succeeded') AND a.result IS NOT NULL
+          AND a.requested_at <= e.result_saved_at
+        ORDER BY e.result_saved_at DESC, a.requested_at DESC, a.id
+    """, (owner,)).fetchall()
+
+
 DEVICE_PROTOCOL = "walkers"
 
 

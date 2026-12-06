@@ -147,6 +147,7 @@ function getTimed<T>(path: string, options?: RequestDeadline) {
 }
 
 export const api = {
+  savedWalking: (signal: AbortSignal) => getTimed<{ analysis_id: Id; saved_at: string; result: Feedback }[]>('/user/me/walking-results', { signal }),
   login: '/auth/google',
   me: () => request<{ id: Id }>('/user/me'),
   logout: () => post<void>('/auth/logout'),

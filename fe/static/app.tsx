@@ -112,15 +112,45 @@ function JoinCode({ onJoined, onBack }: { onJoined: (pairing: Pairing) => void; 
   </Layout>;
 }
 
-type View = 'home' | 'choose' | 'join';
+function History({ onBack }: { onBack: () => void }) {
+  const [rows, setRows] = useState<Awaited<ReturnType<typeof api.savedWalking>>>();
+  const [failure, setFailure] = useState('');
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    setFailure('');
+    api.savedWalking(controller.signal).then(data => {
+      if (!controller.signal.aborted) setRows(data);
+    }).catch(error => {
+      if (!controller.signal.aborted) setFailure(error instanceof ApiError && error.status === 401 ? 'login' : 'retry');
+    });
+    return () => controller.abort();
+  }, [attempt]);
+  return <Layout step={3} phase="저장 기록" title="저장한 워킹 결과" subtitle="기록을 펼쳐 워킹 지표와 피드백을 확인하세요."
+    panel="내 워킹 기록" tone="sage" art="motion" tag="워킹 결과">
+    {rows?.map(({analysis_id, saved_at, result}) => <details key={analysis_id}>
+      <summary>{new Date(saved_at).toLocaleString('ko-KR')} 워킹 결과</summary>
+      <p>{result.summary}</p>
+      <ul>{result.metrics?.map((m,i) => <li key={i}><strong>{m.label} {m.value}</strong> {m.feedback}</li>)}</ul>
+      <ul>{result.recommendations?.map((r,i) => <li key={i}>{r}</li>)}</ul>
+    </details>)}
+    {rows?.length === 0 && <p>아직 저장한 워킹 결과가 없어요.</p>}
+    {!rows && !failure && <p role="status">기록을 불러오는 중…</p>}
+    {failure === 'login' && <a href={api.login} onClick={() => sessionStorage.setItem('walkers.history','1')}>Google로 로그인하고 기록 보기</a>}
+    {failure === 'retry' && <><Notice>기록을 불러오지 못했어요.</Notice><Button onClick={() => setAttempt(a => a + 1)}>다시 시도</Button></>}
+    <Buttons><Button data-secondary onClick={onBack}>처음으로</Button></Buttons>
+  </Layout>;
+}
+
+type View = 'history' | 'home'  | 'choose' | 'join';
 
 function App() {
   const [main, setMain] = useState(hasMainRole);
-  const [view, setView] = useState<View>('home');
+  const [view, setView] = useState<View>(() => sessionStorage.getItem('walkers.history') ? 'history' : 'home');
   const [pairing, setPairing] = useState<Pairing>();
 
   useEffect(() => {
-    try { sessionStorage.removeItem(resumeKey); }
+    try { sessionStorage.removeItem(resumeKey); sessionStorage.removeItem('walkers.history'); }
     catch { /* The app can still run without storage. */ }
   }, []);
   useEffect(() => { window.scrollTo(0, 0); }, [view, main, pairing]);
@@ -131,9 +161,11 @@ function App() {
     } catch { /* Users can choose the main role again after login. */ }
   }
 
-  if (main) return <MainDevice onBack={() => { setMain(false); setView('choose'); }} onLogin={resumeAfterLogin} />;
+  function openHistory() { setMain(false); setView('history'); }
+  if (view === 'history') return <History onBack={() => setView('home')} />;
+  if (main) return <MainDevice onHistory={openHistory} onBack={() => { setMain(false); setView('choose'); }} onLogin={resumeAfterLogin} />;
   if (pairing) return <SideDevice pairing={pairing} onBack={() => { clearDeviceToken(); setPairing(undefined); setView('choose'); }} />;
-  if (view === 'home') return <Home onStart={() => setView('choose')} />;
+  if (view === 'home') return <Home onHistory={openHistory} onStart={() => setView('choose')} />;
   if (view === 'join') return <JoinCode onJoined={setPairing} onBack={() => setView('choose')} />;
   return <RoleChoice onMain={() => setMain(true)} onSide={() => setView('join')} />;
 }
