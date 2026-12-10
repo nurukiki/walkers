@@ -2,11 +2,7 @@ import { Global, css, keyframes } from '@emotion/react';
 import styled from '@emotion/styled';
 import { useEffect, useId, useRef, useState } from 'react';
 import editorial from './assets/campaign-editorial.png';
-import y2k from './assets/campaign-y2k.webp';
-import cute from './assets/campaign-cute.webp';
-import sporty from './assets/campaign-sporty.webp';
-import gorpcore from './assets/campaign-gorpcore.webp';
-import { Brand, base, color, medium, narrow } from './layout.tsx';
+import { Brand, Button, base, color, narrow } from './layout.tsx';
 
 // 기존 네 컷은 원본 시트의 위치를 유지하고, 새 화보는 개별 이미지로 표시한다.
 const photos = {

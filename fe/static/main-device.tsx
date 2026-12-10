@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { api, ApiError } from './api.ts';
 import type { Device, DeviceEvent, Experience, Feedback, Id, Style } from './api.ts';
 import { createAnalysisTask } from './analysis.ts';
@@ -10,7 +10,7 @@ import { Results } from './results.tsx';
 import { useAction, useDeviceSocket } from './session.ts';
 
 type Screen = 'login' | 'pair' | 'camera' | 'record' | 'finishing' | 'recorded' | 'walking' |
-  'style' | 'photo' | 'checking' | 'fashion' | 'result' | 'saved';
+  'connection' | 'style' | 'photo' | 'checking' | 'fashion' | 'result' | 'saved';
 interface Capture {
   id: Id;
   media: ReturnType<typeof record>;
@@ -22,14 +22,17 @@ interface Cancelled {
   id: Id;
   closing?: Promise<boolean>;
 }
+import { scheduleWalkingStart } from './walking-countdown.ts';
+
 const mainRole = '메인 · 정면';
 
-export function MainDevice({ onBack, onLogin }: { onBack: () => void; onLogin: () => void }) {
+export function MainDevice({ onBack, onLogin, onHistory }: { onHistory: () => void; onBack: () => void; onLogin: () => void }) {
   const [screen, setScreen] = useState<Screen>('login');
   const [experience, setExperience] = useState<Experience>();
   const [devices, setDevices] = useState<Device[]>([]);
   const [peerReady, setSideReady] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [walkingCountdown, setWalkingCountdown] = useState<number>();
   const [starting, setStarting] = useState(false);
   const [canCancelStart, setCanCancelStart] = useState(false);
   const [recordingStart, setRecordingStart] = useState(0);
@@ -157,6 +160,25 @@ export function MainDevice({ onBack, onLogin }: { onBack: () => void; onLogin: (
     return () => clearInterval(timer);
   }, [recordingStart, screen]);
 
+  const autoReady = screen === 'camera' && framing.confirmed && peerReady && socketReady &&
+    !starting && !action.busy && !action.error;
+  const beginWalking = useEffectEvent(() => {
+    if (autoReady) void action.run(startRecording);
+  });
+  useEffect(() => {
+    setWalkingCountdown(undefined);
+    if (autoReady) return scheduleWalkingStart(setWalkingCountdown, beginWalking);
+  }, [autoReady, camera.stream, experienceId]);
+
+  useEffect(() => {
+    if (screen !== 'record' || !globalThis.speechSynthesis || !globalThis.SpeechSynthesisUtterance) return;
+    const cue = new SpeechSynthesisUtterance('워킹을 시작해 주세요.');
+    cue.lang = 'ko-KR';
+    speechSynthesis.cancel();
+    speechSynthesis.speak(cue);
+    return () => speechSynthesis.cancel();
+  }, [screen]);
+
   const error = (message = action.error) => message && <Notice role="alert">{message}</Notice>;
   const linkError = (experience && !socketReady) || devicesError
     ? <Notice role="status">기기 연결을 확인하고 있어요. 연결이 복구되면 다시 시도해 주세요.</Notice> : null;
@@ -185,7 +207,7 @@ export function MainDevice({ onBack, onLogin }: { onBack: () => void; onLogin: (
     current.media.cancel();
     queueCancel(current.id);
     setSideReady(false);
-    framing.confirm(false);
+
     setCanCancelStart(false);
     setScreen('camera');
     action.setError(message);
@@ -288,6 +310,10 @@ export function MainDevice({ onBack, onLogin }: { onBack: () => void; onLogin: (
   }
 
   async function prepareFashion() {
+    if (!(await api.fashionConnection()).configured) {
+      setScreen('connection');
+      return;
+    }
     const choices = await api.styles();
     setStyles(choices);
     setScreen('style');
@@ -318,6 +344,11 @@ export function MainDevice({ onBack, onLogin }: { onBack: () => void; onLogin: (
       }
       imageId = image_id;
     } catch (err) {
+      if (err instanceof ApiError && err.status === 503) {
+        camera.close();
+        setScreen('connection');
+        return;
+      }
       if (!signal.aborted) setScreen('photo');
       throw err;
     }
@@ -334,7 +365,15 @@ export function MainDevice({ onBack, onLogin }: { onBack: () => void; onLogin: (
   async function showCombined() {
     if (!walkTask.current || !fashionTask.current) throw new Error('분석할 촬영 결과가 없어요.');
     setScreen('fashion');
-    const [walk, fashion] = await Promise.all([walkTask.current.run(), fashionTask.current.run()]);
+    let walk: Feedback, fashion: Feedback;
+    try {
+      [walk, fashion] = await Promise.all([walkTask.current.run(), fashionTask.current.run()]);
+    } catch (err) {
+      if (!(err instanceof ApiError) || err.status !== 503) throw err;
+      fashionTask.current = null;
+      setScreen('connection');
+      return;
+    }
     setWalkingResult(walk);
     setFashionResult(fashion);
     setScreen('result');
@@ -390,17 +429,17 @@ export function MainDevice({ onBack, onLogin }: { onBack: () => void; onLogin: (
 
   if (screen === 'camera') return <Layout role={mainRole} step={1} phase="카메라 설정"
     title={starting ? '두 기기의 녹화 시작을 확인하고 있어요' : !camera.stream ? '정면 카메라를 켜 주세요' : framing.confirmed && peerReady ? '촬영할 준비가 됐어요' : '머리와 발이 모두 보이게 서 주세요'}
-    subtitle="두 기기에서 전신이 잘 보이는 위치를 확인하고 촬영을 시작해요."
+    subtitle="양쪽 카메라에서 전신이 2초 동안 확인되면 3초 뒤 자동으로 촬영해요."
     panel={camera.stream ? '촬영 준비 상태' : '카메라 권한'} tone={framing.confirmed && peerReady ? 'sage' : 'stone'}
     art="standing" tag="메인 카메라 · 정면" stage={preview}>
     <Detail><strong>정면 카메라</strong><small>{camera.stream ? '사용 중' : '카메라 접근 권한을 허용해 주세요.'}</small></Detail>
     <Detail><strong>측면 카메라</strong><small>{peerReady ? '준비 완료' : '서브 기기에서 카메라를 켜고 구도를 확인해 주세요.'}</small></Detail>
+    <div role="status">{autoReady && walkingCountdown !== undefined && <Detail><strong>촬영 시작까지 {walkingCountdown}초</strong></Detail>}</div>
     {camera.stream && !starting && <FramingGuide view="front" {...framing} />}
-    {camera.stream && <Detail><label><input type="checkbox" checked={framing.confirmed} disabled={starting || !framing.canConfirm} onChange={(event) => framing.confirm(event.target.checked)} /> 정면 화면에서 머리와 발이 모두 보여요.</label></Detail>}
+    {camera.stream && <Detail><label><input type="checkbox" checked={framing.confirmed} disabled /> 정면 전신 구도 자동 확인</label></Detail>}
     <Buttons>
-      {camera.stream
-        ? <Button disabled={!framing.confirmed || !peerReady || !socketReady || action.busy} onClick={() => void action.run(startRecording)}>워킹 촬영 시작</Button>
-        : <Button disabled={action.busy} onClick={() => void action.run(async () => { await camera.open(); })}>카메라 권한 요청</Button>}
+      {camera.stream && action.error && <Button disabled={action.busy} onClick={() => action.setError('')}>자동 촬영 다시 준비</Button>}
+      {!camera.stream && <Button disabled={action.busy} onClick={() => void action.run(async () => { await camera.open(); })}>카메라 권한 요청</Button>}
       {starting && canCancelStart && <Button data-secondary onClick={() => discardCapture('촬영을 취소했어요. 구도를 확인하고 다시 시작해 주세요.')}>촬영 취소</Button>}
       {!starting && <Button data-secondary disabled={action.busy} onClick={() => {
         socket.send({ type: 'camera_closed', camera_view: 'front' });
@@ -413,7 +452,7 @@ export function MainDevice({ onBack, onLogin }: { onBack: () => void; onLogin: (
   </Layout>;
 
   if (screen === 'record') return <Layout role={mainRole} step={2} phase="워킹 촬영" title="워킹을 촬영하고 있어요"
-    subtitle="평소처럼 걸어 주세요. 촬영을 마쳤다면 종료 버튼을 눌러 주세요."
+    subtitle="워킹을 시작해 주세요. 촬영을 마쳤다면 종료 버튼을 눌러 주세요."
     panel="녹화 상태" tone="sage" art="walking" tag={`녹화 · ${Math.floor(elapsed / 60)}:${String(elapsed % 60).padStart(2, '0')}`} stage={preview}>
     <Detail><strong>정면 영상</strong><small>메인 기기에서 촬영하고 있어요.</small></Detail>
     <Detail><strong>측면 영상</strong><small>서브 기기에서 함께 촬영해요.</small></Detail>
@@ -463,8 +502,14 @@ export function MainDevice({ onBack, onLogin }: { onBack: () => void; onLogin: (
     {error()}
   </Layout>;
 
+  if (screen === 'connection') return <Layout role={mainRole} step={3} phase="패션 평가" title="API 연결 필요"
+    subtitle="Gemini에 연결되면 착장 평가를 이용할 수 있어요." panel="패션 평가 연결" tone="stone" art="outfit" tag="패션 분석">
+    <Buttons><Button onClick={() => void action.run(prepareFashion)}>다시 확인</Button>
+      <Button data-secondary onClick={() => setScreen('recorded')}>결과 선택으로 돌아가기</Button></Buttons>
+  </Layout>;
+
   if (screen === 'style') return <Layout role={mainRole} step={3} phase="패션 준비" title="어떤 스타일을 선호하세요?"
-    subtitle="평소 선호하는 스타일을 선택하고 현재 착장과 비교해 보세요." panel="스타일 취향" tone="pink" art="outfit" tag="패션 분석 · 스타일 선택">
+    subtitle="선호 스타일을 선택해 주세요. 촬영한 착장 사진을 Google Gemini에 보내 평가해요." panel="스타일 취향" tone="pink" art="outfit" tag="패션 분석 · 스타일 선택">
     <label htmlFor="style">선호 스타일</label>
     <Select id="style" value={styleId} onChange={(event) => setStyleId(event.target.value)}>
       <option value="">스타일을 선택해 주세요</option>
@@ -521,7 +566,7 @@ export function MainDevice({ onBack, onLogin }: { onBack: () => void; onLogin: (
     subtitle="이번 체험을 마쳤어요. 두 기기의 촬영과 연결을 종료했어요." panel="체험 완료"
     tone="pink" art="devices" tag="결과 저장 · 기기 연결 해제">
     <Detail><strong>저장 완료</strong><small>체험 결과가 저장됐어요.</small></Detail>
-    <Buttons><Button onClick={onBack}>처음으로</Button><Button data-secondary disabled={action.busy} onClick={() => void action.run(async () => { await api.logout(); onBack(); })}>로그아웃</Button></Buttons>
+    <Buttons><Button onClick={onHistory}>저장한 워킹 결과 보기</Button><Button onClick={onBack}>처음으로</Button><Button data-secondary disabled={action.busy} onClick={() => void action.run(async () => { await api.logout(); onBack(); })}>로그아웃</Button></Buttons>
     {error()}
   </Layout>;
 }

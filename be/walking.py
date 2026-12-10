@@ -9,6 +9,9 @@ import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
+from .contact import contacts
+from .gait import measure
+
 MODEL = Path(__file__).with_name("models") / "pose_landmarker_lite.task"
 BODY_CONNECTIONS = [
     (11, 12), (11, 13), (13, 15), (15, 17), (15, 19), (17, 19), (15, 21),
@@ -18,7 +21,7 @@ BODY_CONNECTIONS = [
 ]
 
 
-def infer_video(path):
+def infer_video(path, windows=None):
     import cv2
     import mediapipe as mp
     from mediapipe.tasks.python import BaseOptions, vision
@@ -28,6 +31,7 @@ def infer_video(path):
         running_mode=vision.RunningMode.VIDEO, num_poses=1, output_segmentation_masks=False,
     )
     frames = []
+    index = 0
     video = cv2.VideoCapture(path)
     try:
         with vision.PoseLandmarker.create_from_options(options) as model:
@@ -35,14 +39,21 @@ def infer_video(path):
             fps = video.get(cv2.CAP_PROP_FPS)
             while video.grab():
                 pts = video.get(cv2.CAP_PROP_POS_MSEC)
-                if not math.isfinite(pts) or (pts <= 0 and frames):
+                if not math.isfinite(pts) or (pts <= 0 and video.get(cv2.CAP_PROP_POS_FRAMES) > 1):
                     if not 0 < fps <= 240:
                         raise ValueError("invalid_video_timing")
                     pts = (video.get(cv2.CAP_PROP_POS_FRAMES) - 1) * 1000 / fps
                 ms = round(pts)
                 if ms > 180_000:
                     raise ValueError("video_too_long")
-                if ms - last < 90:
+                if windows is not None:
+                    while index < len(windows) and ms > windows[index][1]:
+                        index += 1
+                    if index == len(windows):
+                        break
+                    if ms < windows[index][0] or ms <= last:
+                        continue
+                elif ms - last < 90:
                     continue
                 ok, image = video.retrieve()
                 if not ok:
@@ -64,7 +75,7 @@ def infer_video(path):
         video.release()
     if not frames:
         raise ValueError("video_decode_failed")
-    return frames
+    return frames, w / h
 
 
 def run_job(aid, rid):
@@ -86,10 +97,19 @@ def run_job(aid, rid):
                                                  (oid, offset, 1 << 20)).fetchone()
                             source.write(block["data"])
                         source.flush()
-                        frames = infer_video(source.name)
+                        frames, aspect = infer_video(source.name)
+                        if item["camera_view"] == "side":
+                            windows = [(t-250,t+200) for t, _ in contacts(frames)]
+                            if windows:
+                                fine, _ = infer_video(source.name, windows)
+                                merged = {f["time_ms"]: f for f in frames}
+                                merged.update((f["time_ms"], f) for f in fine)
+                                frames = [merged[t] for t in sorted(merged)]
                     view = item["camera_view"]
-                    conn.execute("INSERT INTO analysis_timelines (analysis_id,camera_view,frames) VALUES (%s,%s,%s)",
-                                 (aid, view, Jsonb(frames)))
+                    series, gait_metrics = measure(frames, aspect, view)
+                    metrics.extend(gait_metrics)
+                    conn.execute("INSERT INTO analysis_timelines (analysis_id,camera_view,frames,series) VALUES (%s,%s,%s,%s)",
+                                 (aid, view, Jsonb(frames), Jsonb(series)))
                     count = sum(bool(frame["joints"]) for frame in frames)
                     detected += count
                     label = "정면" if view == "front" else "측면"

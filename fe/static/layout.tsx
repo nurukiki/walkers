@@ -156,7 +156,7 @@ const StageBox = styled.div<{ tone: Tone }>`
   > img { grid-area: 1 / 1; display: block; width: 93.9%; height: auto; margin-top: 8.7%; }
   > video, > canvas { grid-area: 1 / 1; display: block; width: 100%; height: 100%; }
   > video { object-fit: contain; background: ${color.video}; }
-  > canvas { pointer-events: none; }
+  > canvas { position: absolute; inset: 0; pointer-events: none; }
 `;
 const Tag = styled.span`
   position: absolute;
