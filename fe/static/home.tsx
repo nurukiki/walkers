@@ -2,7 +2,11 @@ import { Global, css, keyframes } from '@emotion/react';
 import styled from '@emotion/styled';
 import { useEffect, useId, useRef, useState } from 'react';
 import editorial from './assets/campaign-editorial.png';
-import { Brand, Button, base, color, narrow } from './layout.tsx';
+import y2k from './assets/campaign-y2k.webp';
+import cute from './assets/campaign-cute.webp';
+import sporty from './assets/campaign-sporty.webp';
+import gorpcore from './assets/campaign-gorpcore.webp';
+import { Brand, Button, base, color, medium, narrow } from './layout.tsx';
 
 // 기존 네 컷은 원본 시트의 위치를 유지하고, 새 화보는 개별 이미지로 표시한다.
 const photos = {
@@ -254,7 +258,9 @@ const fieldPhotos = selectFieldPhotos();
 const sections = [{ id: 'about', label: '소개' }, { id: 'features', label: '기능' }, { id: 'ready', label: '준비' }];
 
 /** 상단 메뉴: 넓은 화면에서는 가로로 펼치고, 768px 이하에서는 햄버거 버튼으로 접는다. */
-function Menu({ onStart }: { onStart: () => void }) {
+type HomeActions = { onStart: () => void; onHistory: () => void };
+
+function Menu({ onStart, onHistory }: HomeActions) {
   const [open, setOpen] = useState(false);
   const menuId = useId();
   const header = useRef<HTMLElement>(null);
@@ -288,16 +294,17 @@ function Menu({ onStart }: { onStart: () => void }) {
       </button>
       <ul id={menuId} data-open={open ? '' : undefined}>
         {sections.map(({ id, label }) => <li key={id}><a href={`#${id}`} onClick={() => setOpen(false)}>{label}</a></li>)}
+        <li><Button type="button" data-secondary onClick={() => { setOpen(false); onHistory(); }}>저장한 워킹 결과</Button></li>
         <li><button type="button" onClick={() => { setOpen(false); onStart(); }}>시작하기</button></li>
       </ul>
     </nav>
   </Nav>;
 }
 
-export function Home({ onStart }: { onStart: () => void }) {
+export function Home({ onStart, onHistory }: HomeActions) {
   return <Root id="top">
     <Global styles={[base, motion]} />
-    <Menu onStart={onStart} />
+    <Menu onStart={onStart} onHistory={onHistory} />
     <main>
       <Hero>
         <Copy>
