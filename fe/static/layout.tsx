@@ -34,7 +34,10 @@ const stageTone: Record<Tone, string> = { pink: color.pink, sage: color.fog, sto
 const media: Record<Art, string> = {
   intro: mediaPair, devices: mediaPair, standing: mediaFront, walking: mediaSide, motion: mediaPose, outfit: mediaOutfit,
 };
-export const narrow = '@media (max-width: 959px)';
+/** 모바일 기준: 768px 이하에서는 모든 다단 배치를 세로 1열로 바꾼다. */
+export const narrow = '@media (max-width: 768px)';
+/** 태블릿 폭: 2열을 유지하되 여백과 간격을 줄여 넘치지 않게 한다. */
+export const medium = '@media (max-width: 1100px)';
 
 export const base = css`
   :root {
@@ -44,8 +47,11 @@ export const base = css`
     line-height: 1.4;
     font-synthesis: none;
   }
-  * { box-sizing: border-box; }
+  /* 모든 요소: 테두리 포함 크기 계산, 한글은 어절 단위 줄바꿈, 긴 영문·URL만 예외적으로 끊는다. */
+  *, *::before, *::after { box-sizing: border-box; word-break: keep-all; overflow-wrap: break-word; }
+  html, body { max-width: 100%; overflow-x: clip; }
   body { margin: 0; min-width: 280px; background: ${color.paper}; }
+  img, video, canvas, svg { max-width: 100%; }
   button, input, select { font: inherit; }
   button, a, select { -webkit-tap-highlight-color: transparent; }
   :focus-visible { outline: 2px solid ${color.ink}; outline-offset: 2px; }
@@ -60,7 +66,8 @@ const Bar = styled.header`
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  > span { color: ${color.muted}; font-size: 17px; font-weight: 500; white-space: nowrap; }
+  > span { min-width: 0; color: ${color.muted}; font-size: 17px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  ${medium} { padding: 0 32px; }
   ${narrow} { height: 60px; padding: 0 20px; > span { font-size: 15px; } }
 `;
 export function Brand({ height = 30 }: { height?: number }) {
@@ -77,6 +84,7 @@ export const Page = styled.main`
   display: flex;
   flex-direction: column;
   gap: 26px;
+  ${medium} { padding: 28px 32px 56px; }
   ${narrow} { padding: 20px 20px 48px; gap: 20px; }
 `;
 const Trail = styled.div`
@@ -89,7 +97,18 @@ const Trail = styled.div`
   li:not(:first-of-type)::before { content: "›"; margin-right: 12px; color: ${color.separator}; }
   li[aria-current] { color: ${color.red}; font-weight: 700; }
   > span { color: ${color.muted}; font-weight: 600; white-space: nowrap; }
-  ${narrow} { font-size: 14px; ol { gap: 4px 8px; } li:not(:first-of-type)::before { margin-right: 8px; } > span { display: none; } }
+  ol { counter-reset: step; }
+  li { counter-increment: step; }
+  ${narrow} {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    font-size: 15px;
+    /* 좁은 화면에서는 현재 단계만 ‘1 / 4 기기 연결’로 보여 주고, 나머지는 보조기기용으로 남긴다. */
+    li:not([aria-current]) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+    li[aria-current]::before { content: counter(step) " / 4"; margin-right: 8px; color: ${color.separator}; font-weight: 600; }
+    > span { font-size: 14px; }
+  }
 `;
 export function Steps({ step, phase }: { step: number; phase?: string }) {
   return <Trail>
@@ -107,13 +126,15 @@ export const Heading = styled.div`
   h1 { margin: 0; font-size: 43px; font-weight: 700; line-height: 1.4; letter-spacing: -.02em; word-break: keep-all; }
   h1:focus { outline: none; }
   p { margin: 0; color: ${color.muted}; font-size: 21px; word-break: keep-all; }
-  ${narrow} { h1 { font-size: 30px; } p { font-size: 17px; } }
+  ${medium} { h1 { font-size: 36px; } p { font-size: 19px; } }
+  ${narrow} { h1 { font-size: 28px; } p { font-size: 17px; } }
 `;
 const Grid = styled.div`
   display: grid;
   grid-template-columns: minmax(0, 660fr) minmax(0, 582fr);
   align-items: start;
   gap: 54px;
+  ${medium} { gap: 28px; }
   ${narrow} { grid-template-columns: minmax(0, 1fr); gap: 20px; }
 `;
 const Visual = styled.div`
@@ -148,7 +169,8 @@ const Tag = styled.span`
   color: ${color.ink};
   font-size: 15px;
   font-weight: 600;
-  white-space: pre;
+  max-width: calc(100% - 40px);
+  white-space: pre-line;
   ${narrow} { top: 10px; left: 10px; padding: 5px 10px; font-size: 13px; }
 `;
 const Card = styled.section`
@@ -167,12 +189,14 @@ const Card = styled.section`
   dd:last-child { margin-bottom: 0; }
   form { display: flex; flex-direction: column; gap: 16px; }
   form > label { display: block; font-size: 17px; font-weight: 600; }
+  ${medium} { padding: 22px; h2 { font-size: 24px; } }
   ${narrow} { padding: 20px; h2 { font-size: 22px; } }
 `;
 export const Buttons = styled.div`
   display: flex;
   flex-wrap: wrap;
   gap: 10px;
+  ${narrow} { flex-direction: column; flex-wrap: nowrap; }
 `;
 const buttonCss = css`
   display: inline-flex;
@@ -194,7 +218,7 @@ const buttonCss = css`
   &[data-secondary] { background: ${color.fog}; color: ${color.ink}; }
   &[aria-pressed="true"] { background: ${color.pink}; color: ${color.ink}; }
   &:disabled { background: ${color.fog}; color: ${color.muted}; cursor: not-allowed; }
-  ${narrow} { max-width: none; font-size: 16px; }
+  ${narrow} { flex: none; width: 100%; max-width: none; font-size: 16px; }
 `;
 export const Button = styled.button(buttonCss);
 export const Link = styled.a(buttonCss);
@@ -217,21 +241,24 @@ export const Notice = styled.div`
   overflow-wrap: anywhere;
   &[role="status"] { background: ${color.fog}; }
 `;
+/** 연결 코드 여섯 칸: 한 입력값을 표시하는 부품이라 모바일에서도 한 줄을 유지하고, 폭에 맞춰 칸 크기를 줄인다. */
 const chips = css`
-  display: flex;
-  flex-wrap: wrap;
+  container-type: inline-size;
+  width: 100%;
+  max-width: 407px;
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 7px;
   span {
     display: grid;
     place-items: center;
-    width: 62px;
-    height: 62px;
+    aspect-ratio: 1;
     border-radius: 6px;
     background: ${color.fog};
-    font-size: 31px;
+    font-size: min(31px, 7.6cqi);
     font-weight: 600;
   }
-  ${narrow} { gap: 6px; span { width: 44px; height: 50px; font-size: 24px; } }
+  ${narrow} { gap: 6px; }
 `;
 export const Code = styled.div(chips);
 export const Caption = styled.small`
@@ -243,7 +270,6 @@ export const Caption = styled.small`
 
 const CodeBox = styled.div`
   position: relative;
-  width: fit-content;
   ${chips}
   &:focus-within span[data-active] { box-shadow: inset 0 0 0 2px ${color.ink}; }
   input {
@@ -291,6 +317,7 @@ export const Metrics = styled.div`
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
   gap: 12px;
+  ${narrow} { grid-template-columns: minmax(0, 1fr); }
 `;
 /** Figma ‘Feedback card’: 첫 카드는 넓은 요약, 선택한 카드는 분홍 면으로 표시한다. */
 export const MetricTile = styled.button`
@@ -318,6 +345,7 @@ export const MetricTile = styled.button`
     background: url(${expand}) center / 17px 17px no-repeat;
   }
   &:first-of-type { grid-column: 1 / -1; strong { font-size: 29px; } }
+  ${narrow} { min-height: 0; &:first-of-type strong { font-size: 24px; } }
   &:not(:disabled) { cursor: pointer; }
   &[aria-pressed="true"] { background: ${color.pink}; border-color: ${color.pink}; }
   small { padding-right: 24px; color: ${color.muted}; font-size: 15px; font-weight: 600; }
