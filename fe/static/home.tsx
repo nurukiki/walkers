@@ -2,14 +2,27 @@ import { Global, css, keyframes } from '@emotion/react';
 import styled from '@emotion/styled';
 import { useEffect, useId, useRef, useState } from 'react';
 import editorial from './assets/campaign-editorial.png';
+import y2k from './assets/campaign-y2k.webp';
+import cute from './assets/campaign-cute.webp';
+import sporty from './assets/campaign-sporty.webp';
+import gorpcore from './assets/campaign-gorpcore.webp';
 import { Brand, base, color, medium, narrow } from './layout.tsx';
 
-/** 편집 사진 한 장(4컷)에서 Figma ‘Campaign’ 심볼과 같은 칸을 잘라 쓴다. */
-type Shot = 'red' | 'ivory' | 'city' | 'blue';
-const shotPosition: Record<Shot, string> = { red: '0%', ivory: '33.333%', city: '66.667%', blue: '100%' };
+// 기존 네 컷은 원본 시트의 위치를 유지하고, 새 화보는 개별 이미지로 표시한다.
+const photos = {
+  red: `url(${editorial}) 0% 0 / 400% 100%`,
+  ivory: `url(${editorial}) 33.333% 0 / 400% 100%`,
+  city: `url(${editorial}) 66.667% 0 / 400% 100%`,
+  blue: `url(${editorial}) 100% 0 / 400% 100%`,
+  y2k: `url(${y2k}) center / cover`,
+  cute: `url(${cute}) center / cover`,
+  sporty: `url(${sporty}) center / cover`,
+  gorpcore: `url(${gorpcore}) center / cover`,
+};
+type Shot = keyof typeof photos;
 const Photo = styled.div<{ shot: Shot }>`
   aspect-ratio: 3 / 4;
-  background: url(${editorial}) ${({ shot }) => shotPosition[shot]} 0 / 400% 100% no-repeat;
+  background: ${({ shot }) => photos[shot]} no-repeat;
 `;
 
 const rise = keyframes`from { transform: translateY(105%); } to { transform: none; }`;
@@ -189,7 +202,8 @@ const Closing = styled.section`
 `;
 const Marquee = styled.div`
   overflow: hidden;
-  > div { display: flex; gap: 16px; width: max-content; animation: ${slide} 40s linear infinite; }
+  > div { display: flex; width: max-content; animation: ${slide} 40s linear infinite; }
+  .sequence { display: flex; gap: 16px; padding-right: 16px; }
   .tile { width: 300px; flex: none; }
   ${narrow} { .tile { width: 180px; } }
 `;
@@ -217,7 +231,30 @@ const Start = styled.button`
   cursor: pointer;
 `;
 
-const loop: Shot[] = ['red', 'ivory', 'city', 'blue'];
+const loop: Shot[] = ['red', 'y2k', 'ivory', 'cute', 'city', 'sporty', 'blue', 'gorpcore'];
+
+function selectFieldPhotos(): Shot[] {
+  const storageKey = 'walkers.home.fieldPhotos';
+  let previous: string[] = [];
+  try {
+    previous = sessionStorage.getItem(storageKey)?.split(',').slice(0, 3) ?? [];
+  } catch { /* 저장소가 제한된 환경에서도 화보를 표시한다. */ }
+
+  const pool = loop.filter((shot) => !previous.includes(shot));
+  const selected: Shot[] = [];
+  while (selected.length < 3) {
+    const index = Math.floor(Math.random() * pool.length);
+    selected.push(pool.splice(index, 1)[0]);
+  }
+  try {
+    sessionStorage.setItem(storageKey, selected.join(','));
+  } catch { /* 현재 페이지에서는 선택한 세 컷을 그대로 사용한다. */ }
+  return selected;
+}
+
+// 메뉴를 열거나 홈으로 돌아와도 현재 페이지의 사진은 유지한다.
+const fieldPhotos = selectFieldPhotos();
+
 const sections = [{ id: 'about', label: '소개' }, { id: 'features', label: '기능' }, { id: 'ready', label: '준비' }];
 
 /** 상단 메뉴: 넓은 화면에서는 가로로 펼치고, 768px 이하에서는 햄버거 버튼으로 접는다. */
@@ -279,9 +316,9 @@ export function Home({ onStart }: { onStart: () => void }) {
         </Copy>
         <Stage aria-hidden="true">
           <div className="field" />
-          <Photo shot="blue" className="shot blue" />
-          <Photo shot="ivory" className="shot ivory" />
-          <Photo shot="red" className="shot red" />
+          <Photo shot={fieldPhotos[0]} className="shot blue" />
+          <Photo shot={fieldPhotos[1]} className="shot ivory" />
+          <Photo shot={fieldPhotos[2]} className="shot red" />
         </Stage>
         <Prompt><span>나의 걸음으로, Walkers.</span><span>아래에서 워커스를 만나보세요 ↓</span></Prompt>
       </Hero>
@@ -311,7 +348,13 @@ export function Home({ onStart }: { onStart: () => void }) {
         </ol>
       </section></Ready>
       <Closing><h2>Every step. Your style.</h2><Start onClick={onStart}>시작하기</Start></Closing>
-      <Marquee aria-hidden="true"><div>{[...loop, ...loop, ...loop, ...loop].map((shot, index) => <Photo key={index} shot={shot} className="tile" />)}</div></Marquee>
+      <Marquee aria-hidden="true">
+        <div>{[0, 1].map((copy) => (
+          <div key={copy} className="sequence">
+            {loop.map((shot) => <Photo key={shot} shot={shot} className="tile" />)}
+          </div>
+        ))}</div>
+      </Marquee>
     </main>
     <Footer><Brand height={36} /><p>나의 걸음으로, Walkers.</p></Footer>
   </Root>;
